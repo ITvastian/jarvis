@@ -742,7 +742,8 @@ function patronNombre(){
   const n = sinTildes(S.nombre).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   // El reconocedor a veces escribe el nombre de otra forma: se aceptan las variantes más comunes
   const variantes = n === 'jarvis' ? 'jarvis|yarvis|harvis|jarbis|yarbis|jervis|yervis|charvis|jarvi|garvis|llarvis' : n;
-  return new RegExp(`(^|[^a-z])(${variantes})([^a-z]|$)`);
+  // Solo cuenta si la frase EMPIEZA por el nombre (se permite "oye"/"hey" delante)
+  return new RegExp(`^([\\s,.:;!?¿¡]*(?:(?:oye|hey|ey)[\\s,]+)?)(${variantes})([^a-z]|$)`);
 }
 const DESPEDIDAS = /^(gracias|muchas gracias|listo|nada|nada mas|eso es todo|eso era todo|chau|adios|hasta luego|ok gracias|perfecto gracias)[.!¡ ]*$/;
 let atento = { charlaHasta: 0, esperaOrden: 0, reintentos: 0, despertado: false };
