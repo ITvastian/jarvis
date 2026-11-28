@@ -53,6 +53,12 @@ const HERRAMIENTAS = (E.JARVIS_HERRAMIENTAS || 'Read,Glob,Grep,WebSearch,WebFetc
 const ACCIONES = (E.JARVIS_ACCIONES || 'no').toLowerCase() === 'si';
 const CONFIRMAR = (E.JARVIS_CONFIRMAR || 'Bash,PowerShell,Write,Edit,MultiEdit,NotebookEdit,mcp__jarvis__enviar_correo')
   .split(',').map(s => s.trim()).filter(Boolean);
+// Conectores de tu cuenta de Claude que JARVIS puede usar (nombres como en el panel, sin "claude.ai"):
+// p. ej. JARVIS_CONECTORES=Gmail,Google Calendar  →  mcp__claude_ai_Gmail, mcp__claude_ai_Google_Calendar
+const CONECTORES = (E.JARVIS_CONECTORES || '').split(',').map(s => s.trim().replace(/^claude\.ai\s+/i, '')).filter(Boolean)
+  .map(n => 'mcp__claude_ai_' + n.replace(/[^A-Za-z0-9_-]/g, '_'));
+// Funciones de conectores que cambian algo: siempre piden autorización en pantalla
+const PATRON_ESCRITURA = 'mcp__.+__[A-Za-z_]*(create|update|delete|send|move|respond|reply|modify|remove|cancel|draft|write|trash|archive|insert|patch|post|upload)[A-Za-z_]*';
 const CORREO = {
   usuario: (E.CORREO_USUARIO || '').trim(), clave: (E.CORREO_CLAVE_APP || '').replace(/\s+/g, ''),
   host: E.CORREO_SMTP || 'smtp.gmail.com', puerto: parseInt(E.CORREO_PUERTO || '465', 10),
@@ -87,7 +93,7 @@ function escribirConfigAcciones() {
   fs.mkdirSync(DIR_CONFIG, { recursive: true });
   const ajustes = path.join(DIR_CONFIG, 'settings.json');
   const mcp = path.join(DIR_CONFIG, 'mcp.json');
-  const patron = '^(' + CONFIRMAR.map(t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')$';
+  const patron = '^(' + [...CONFIRMAR.map(t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), PATRON_ESCRITURA].join('|') + ')$';
   fs.writeFileSync(ajustes, JSON.stringify({ hooks: { PreToolUse: [{ matcher: patron,
     hooks: [{ type: 'command', command: `node "${barras(path.join(__dirname, 'confirmar.js'))}"`, timeout: 150 }] }] } }, null, 2));
   fs.writeFileSync(mcp, JSON.stringify({ mcpServers: { jarvis: { command: process.execPath,
@@ -235,7 +241,8 @@ function listarSesiones() {
 
 async function preguntarAClaude(texto, sesionId) {
   const args = ['-p', '--output-format', 'json', '--append-system-prompt', SISTEMA];
-  const permitidas = [...new Set([...HERRAMIENTAS, ...(ACCIONES ? CONFIRMAR : [])])];
+  // Conectores completos solo con ACCIONES=si (así sus funciones de escritura pasan por la autorización en pantalla)
+  const permitidas = [...new Set([...HERRAMIENTAS, ...(ACCIONES ? [...CONFIRMAR, ...CONECTORES] : [])])];
   if (permitidas.length) args.push('--allowedTools', permitidas.join(','));
   if (CONFIG_ACCIONES) args.push('--settings', CONFIG_ACCIONES.ajustes, '--mcp-config', CONFIG_ACCIONES.mcp);
   let cwd = CARPETA;
@@ -459,7 +466,7 @@ const servidor = http.createServer(async (req, res) => {
         claude: { ok: !!versionClaude, version: versionClaude },
         // la llave nunca sale del servidor
         voz: { tipo: VOZ_TIPO, ok: VOZ_TIPO === 'navegador' || !!ELEVEN_KEY, vozId: VOZ, modelo: MODELO_VOZ, nombreNavegador: VOZ_NAV },
-        herramientas: [...new Set([...HERRAMIENTAS, ...(ACCIONES ? CONFIRMAR : [])])], acciones: ACCIONES, confirmar: ACCIONES ? CONFIRMAR : [], correo: CORREO_LISTO ? CORREO.usuario : '', carpeta: CARPETA,
+        herramientas: [...new Set([...HERRAMIENTAS, ...(ACCIONES ? [...CONFIRMAR, ...CONECTORES] : [])])], acciones: ACCIONES, confirmar: ACCIONES ? CONFIRMAR : [], correo: CORREO_LISTO ? CORREO.usuario : '', carpeta: CARPETA,
       });
     }
     if (req.method === 'GET' && url.pathname === '/api/sistema') {
@@ -509,6 +516,8 @@ servidor.listen(PUERTO, '127.0.0.1', async () => {
   console.log(`  Claude Code: ${v ? `${v}  (${CLAUDE_BIN})` : 'NO encontrado. Instálalo (ver LEEME) o pon su ruta completa en CLAUDE_BIN dentro de .env'}`);
   console.log(`  Herramientas permitidas sin preguntar: ${HERRAMIENTAS.join(', ') || '(ninguna)'}`);
   console.log(`  Acciones: ${ACCIONES ? 'activas, cada una pide AUTORIZAR en pantalla' : 'desactivadas (JARVIS_ACCIONES=si para activarlas)'}`);
+  if (ACCIONES && CONECTORES.length) console.log(`  Conectores: ${CONECTORES.join(', ')}`);
+  if (!ACCIONES && CONECTORES.length) console.log('  Conectores: IGNORADOS (necesitan JARVIS_ACCIONES=si)');
   if (ACCIONES) console.log(`  Envío de correo: ${CORREO_LISTO ? 'desde ' + CORREO.usuario : 'SIN CONFIGURAR (CORREO_USUARIO y CORREO_CLAVE_APP en .env)'}`);
   console.log(`  Contraseña: ${LOGIN_ACTIVO ? 'activa' : 'SIN CONFIGURAR (pon JARVIS_CLAVE en .env)'}`);
   // Enlace para la página de GitHub Pages (sin "&": así lo abre bien también Windows)
