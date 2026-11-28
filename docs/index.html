@@ -112,6 +112,35 @@
   .sesiones li.activa{border-left-color:var(--c);background:rgba(25,181,255,.14);color:#fff}
   .chips{display:flex;flex-wrap:wrap;gap:4px}
   .chips span{font-size:10px;border:1px solid var(--cd);padding:2px 6px;color:var(--c2)}
+
+  /* Barras de desplazamiento con el estilo del HUD (en vez de las grises de Windows) */
+  *{scrollbar-width:thin;scrollbar-color:rgba(25,181,255,.45) transparent}
+  ::-webkit-scrollbar{width:6px;height:6px}
+  ::-webkit-scrollbar-track{background:rgba(25,181,255,.04)}
+  ::-webkit-scrollbar-thumb{background:rgba(25,181,255,.35);box-shadow:0 0 6px rgba(25,181,255,.4)}
+  ::-webkit-scrollbar-thumb:hover{background:rgba(127,227,255,.6)}
+  ::-webkit-scrollbar-corner,::-webkit-scrollbar-button{display:none;background:transparent}
+
+  /* Panel de permisos */
+  .permisos{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden}
+  .perm-grupo{margin-bottom:8px}
+  .perm-grupo:last-of-type{margin-bottom:6px}
+  .perm-titulo{display:flex;align-items:center;gap:6px;font-family:var(--disp);font-size:8.5px;letter-spacing:.2em;color:rgba(127,227,255,.55);margin-bottom:5px}
+  .perm-titulo i{width:6px;height:6px;border-radius:50%;flex:none}
+  .perm-titulo.libre i{background:var(--ok);box-shadow:0 0 6px var(--ok)}
+  .perm-titulo.autz i{background:var(--warn);box-shadow:0 0 6px var(--warn)}
+  .perm-titulo.con i{background:var(--c);box-shadow:0 0 6px var(--c)}
+  .perm-titulo span{margin-left:auto;color:rgba(127,227,255,.3);letter-spacing:.08em;font-family:var(--mono);font-size:9.5px}
+  .perm-chips{display:flex;flex-wrap:wrap;gap:4px}
+  .perm-chips span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;padding:2px 7px;
+    color:var(--c2);background:rgba(25,181,255,.06);border:1px solid var(--cd);
+    clip-path:polygon(0 0,calc(100% - 5px) 0,100% 5px,100% 100%,5px 100%,0 calc(100% - 5px))}
+  .perm-titulo.autz + .perm-chips span{border-color:rgba(255,181,71,.35);color:#ffe2b0;background:rgba(255,181,71,.06)}
+  .perm-con{display:flex;flex-direction:column;gap:2px}
+  .perm-con div{display:flex;align-items:center;gap:7px;font-size:11px;color:#dff6ff;padding:2px 6px;
+    border-left:2px solid var(--c);background:linear-gradient(90deg,rgba(25,181,255,.1),transparent);min-width:0}
+  .perm-con div b{font-weight:normal;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .perm-nota{font-size:10px;color:rgba(127,227,255,.45);margin-top:8px;line-height:1.45}
   .estado-circ{display:flex;align-items:center;gap:12px}
   .estado-circ svg{width:84px;height:84px;flex:none}
 
@@ -261,10 +290,10 @@
       <div class="fila"><span><i class="punto med" id="pEsc"></i>ESCUCHA</span><b id="tEsc">—</b></div>
     </div>
 
-    <div class="panel" style="flex:1;min-height:0;overflow:auto">
-      <h3>PERMISOS <small>sin preguntar</small></h3>
-      <div class="chips" id="permisos"></div>
-      <p style="font-size:10px;color:rgba(127,227,255,.5);margin-top:8px;line-height:1.4">Todo lo que no esté aquí, Claude Code lo rechaza. Se cambia en el archivo .env (JARVIS_HERRAMIENTAS).</p>
+    <div class="panel permisos">
+      <h3>PERMISOS <small id="permCuenta"></small></h3>
+      <div id="permisos"></div>
+      <p class="perm-nota">En los conectores, leer es libre y los cambios piden autorizar. Lo que no está aquí, JARVIS no lo puede usar.</p>
     </div>
   </div>
 
@@ -533,6 +562,27 @@ function revisarVersion(v){
     `Tu PC tiene la versión ${v || 'antigua'} y esta página necesita la ${VERSION_MINIMA}. Algunas funciones van a fallar.<br>` +
     'Cierra la ventana negra y abre <b>iniciar-windows.bat</b>. Si este aviso sigue, mira el mensaje que muestra la ventana negra al arrancar.';
 }
+// Panel de permisos: agrupado y con nombres que se entienden
+const NOMBRES_HERR = {
+  Read:'Leer archivos', Glob:'Buscar archivos', Grep:'Buscar dentro de archivos', WebSearch:'Buscar en internet', WebFetch:'Abrir páginas web',
+  Bash:'Ejecutar comandos', PowerShell:'PowerShell', Write:'Crear archivos', Edit:'Editar archivos', MultiEdit:'Editar archivos',
+  NotebookEdit:'Editar notebooks', mcp__jarvis__enviar_correo:'Enviar correos con adjuntos',
+};
+function pintarPermisos(todas, confirmar){
+  const e = t => String(t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const nombre = t => NOMBRES_HERR[t] || t.replace(/^mcp__/, '').replace(/__/g, ' · ').replace(/_/g, ' ');
+  const conect = todas.filter(t => /^mcp__claude_ai_/.test(t));
+  const autz = [...new Set(todas.filter(t => confirmar.includes(t)).map(nombre))];
+  const libres = [...new Set(todas.filter(t => !confirmar.includes(t) && !/^mcp__claude_ai_/.test(t)).map(nombre))];
+  const chips = l => `<div class="perm-chips">${l.map(x => `<span title="${e(x)}">${e(x)}</span>`).join('')}</div>`;
+  let h = '';
+  if (libres.length) h += `<div class="perm-grupo"><div class="perm-titulo libre"><i></i>LIBRE</div>${chips(libres)}</div>`;
+  if (autz.length) h += `<div class="perm-grupo"><div class="perm-titulo autz"><i></i>PIDE AUTORIZAR</div>${chips(autz)}</div>`;
+  if (conect.length) h += `<div class="perm-grupo"><div class="perm-titulo con"><i></i>CONECTORES</div>` +
+    `<div class="perm-con">${conect.map(t => { const n = t.replace('mcp__claude_ai_', '').replace(/_/g, ' '); return `<div title="${e(n)}"><b>${e(n)}</b></div>`; }).join('')}</div></div>`;
+  $('#permisos').innerHTML = h || '<div class="perm-chips"><span>ninguno</span></div>';
+  $('#permCuenta').textContent = `${libres.length + autz.length + conect.length} activos`;
+}
 async function cargarEstado(){
   try{
     const e = await api('/api/estado');
@@ -547,7 +597,7 @@ async function cargarEstado(){
     $('#tEsc').textContent = e.escucha==='elevenlabs' ? 'ELEVENLABS' : 'NAVEGADOR';
     $('#idiomaTxt').textContent = e.idioma.toUpperCase();
     if (S.vozTipo==='navegador') elegirVozNavegador(); else $('#vozTxt').textContent = e.voz.modelo.replace('eleven_','').toUpperCase();
-    $('#permisos').innerHTML = e.herramientas.length ? e.herramientas.map(h=>`<span>${h.replace(/</g,'&lt;')}</span>`).join('') : '<span>ninguna</span>';
+    pintarPermisos(e.herramientas || [], e.confirmar || []);
     if (e.escucha==='elevenlabs') { $('#bAtento').disabled = true; $('#bAtento').title = 'El modo atento usa el reconocimiento del navegador (JARVIS_ESCUCHA=navegador)'; }
     if (!e.claude.ok) aviso('No encuentro Claude Code en tu computadora. Instálalo o pon su ruta en CLAUDE_BIN dentro de .env.');
     else if (!e.voz.ok) aviso('Falta ELEVENLABS_API_KEY en el archivo .env: responderé solo por texto.');
