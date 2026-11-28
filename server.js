@@ -185,7 +185,11 @@ async function preguntarAClaude(texto, sesionId) {
     const ult = crudo.split('\n').filter(Boolean).pop();
     try { o = JSON.parse(ult); } catch {}
   }
-  if (!o) throw new Error((r.err || crudo || 'Claude Code no respondió').slice(0, 600));
+  if (!o) {
+    if (/no se reconoce|not recognized|ENOENT|not found/i.test(r.err))
+      throw new Error('No encuentro Claude Code en esta PC. Instálalo en PowerShell con: irm https://claude.ai/install.ps1 | iex — luego inicia sesión una vez escribiendo claude, y reinicia JARVIS.');
+    throw new Error((r.err || crudo || 'Claude Code no respondió').slice(0, 600));
+  }
   if (Array.isArray(o)) o = o.filter(x => x.type === 'result').pop() || {};
   return {
     respuesta: o.result || (o.is_error ? 'Hubo un error en Claude Code.' : ''),
@@ -348,8 +352,13 @@ servidor.listen(PUERTO, '127.0.0.1', async () => {
   console.log('  Para apagar: Ctrl+C\n');
   if ((E.JARVIS_ABRIR || 'si') !== 'no') {
     const destino = (E.JARVIS_ABRIR_EN || 'github') === 'local' || !enlace ? url : enlace;
+    // JARVIS_NAVEGADOR: chrome | msedge | (vacío = el navegador predeterminado)
+    const nav = (E.JARVIS_NAVEGADOR || '').toLowerCase().replace(/[^a-z]/g, '');
+    const navMac = { chrome: 'Google Chrome', msedge: 'Microsoft Edge', edge: 'Microsoft Edge' }[nav];
     const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'cmd' : 'xdg-open';
-    const args = process.platform === 'win32' ? ['/c', 'start', '', destino] : [destino];
+    const args = process.platform === 'win32'
+      ? ['/c', 'start', '', ...(nav ? [nav === 'edge' ? 'msedge' : nav] : []), destino]
+      : process.platform === 'darwin' && navMac ? ['-a', navMac, destino] : [destino];
     try { spawn(cmd, args, { detached: true, stdio: 'ignore' }).unref(); } catch {}
   }
 });
