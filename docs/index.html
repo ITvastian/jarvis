@@ -517,6 +517,22 @@ async function api(ruta, cuerpo){
 }
 
 // ---------- estado del servidor ----------
+// La página se actualiza sola desde GitHub; la parte de tu PC solo al reiniciar con iniciar-windows.bat.
+// Si tu PC tiene una versión más vieja de la que esta página necesita, se avisa.
+const VERSION_MINIMA = 20261128.4;
+function revisarVersion(v){
+  const vieja = !v || v < VERSION_MINIMA;
+  let b = $('#aviVersion');
+  if (!vieja){ if (b) b.remove(); return; }
+  if (!b){
+    b = document.createElement('div'); b.id = 'aviVersion';
+    b.style.cssText = 'position:fixed;left:50%;top:44px;transform:translateX(-50%);z-index:30;max-width:760px;padding:12px 18px;font-size:12.5px;line-height:1.55;background:rgba(40,26,4,.96);border:1px solid var(--warn);color:#ffe2b0;box-shadow:0 0 24px rgba(255,181,71,.25)';
+    document.body.appendChild(b);
+  }
+  b.innerHTML = '<b style="color:var(--warn);letter-spacing:.12em">⚠ LA PARTE DE JARVIS EN TU PC ESTÁ DESACTUALIZADA</b><br>' +
+    `Tu PC tiene la versión ${v || 'antigua'} y esta página necesita la ${VERSION_MINIMA}. Algunas funciones van a fallar.<br>` +
+    'Cierra la ventana negra y abre <b>iniciar-windows.bat</b>. Si este aviso sigue, mira el mensaje que muestra la ventana negra al arrancar.';
+}
 async function cargarEstado(){
   try{
     const e = await api('/api/estado');
@@ -524,6 +540,7 @@ async function cargarEstado(){
     $('#titulo').textContent = e.nombre.toUpperCase().split('').join('.') + '.';
     document.title = e.nombre;
     $('#pClaude').className = 'punto ' + (e.claude.ok?'ok':''); $('#tClaude').textContent = e.claude.ok ? (e.claude.version||'').split(' ')[0] : 'NO HALLADO';
+    revisarVersion(e.version);
     S.pausa = e.pausa || 1800; S.herramientas = e.herramientas || [];
     S.vozTipo = e.voz.tipo; S.vozNombre = e.voz.nombreNavegador || '';
     $('#pVoz').className = 'punto ' + (e.voz.ok?'ok':''); $('#tVoz').textContent = e.voz.ok ? (S.vozTipo==='navegador'?'CHROME':'ELEVENLABS') : 'FALTA LLAVE';

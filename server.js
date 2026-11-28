@@ -1,6 +1,8 @@
 // JARVIS local — servidor sin dependencias (Node 18+)
 // Escucha solo en tu computadora (127.0.0.1). La llave de ElevenLabs se lee de .env y nunca se envía al navegador.
 'use strict';
+// Versión de la parte de JARVIS que corre en tu PC (la página avisa si es más vieja de lo que necesita)
+const VERSION = 20261128.4;
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -568,6 +570,7 @@ const servidor = http.createServer(async (req, res) => {
         nombre: NOMBRE, idioma: IDIOMA, escucha: STT,
         claude: { ok: !!versionClaude, version: versionClaude },
         // la llave nunca sale del servidor
+        version: VERSION,
         pausa: parseInt(E.JARVIS_PAUSA || '1800', 10), modelo: MODELO || null,
         voz: { tipo: VOZ_TIPO, ok: VOZ_TIPO === 'navegador' || !!ELEVEN_KEY, vozId: VOZ, modelo: MODELO_VOZ, nombreNavegador: VOZ_NAV },
         herramientas: [...new Set([...HERRAMIENTAS, ...(ACCIONES ? [...CONFIRMAR, ...conectoresPermitidos()] : [])])], acciones: ACCIONES, confirmar: ACCIONES ? CONFIRMAR : [], correo: CORREO_LISTO ? CORREO.usuario : '', carpeta: CARPETA,
@@ -644,7 +647,7 @@ const servidor = http.createServer(async (req, res) => {
 
 servidor.listen(PUERTO, '127.0.0.1', async () => {
   const url = `http://localhost:${PUERTO}`;
-  console.log(`\n  ${NOMBRE} en línea → ${url}`);
+  console.log(`\n  ${NOMBRE} en línea → ${url}   (versión ${VERSION})`);
   console.log(`  Voz: ${VOZ_TIPO === 'navegador' ? 'la de Chrome (gratis)' : ELEVEN_KEY ? 'ElevenLabs' : 'ElevenLabs — FALTA la llave en .env'}`);
   const v = await revisarClaude();
   console.log(`  Claude Code: ${v ? `${v}  (${CLAUDE_BIN})` : 'NO encontrado. Instálalo (ver LEEME) o pon su ruta completa en CLAUDE_BIN dentro de .env'}`);

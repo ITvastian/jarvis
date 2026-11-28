@@ -1,7 +1,21 @@
 @echo off
+chcp 65001 >nul
 cd /d "%~dp0"
-rem Si es una copia del repositorio, trae los ultimos cambios antes de arrancar
-if exist .git git pull --ff-only --quiet
+rem Trae los ultimos cambios de GitHub antes de arrancar
+if exist .git (
+  echo Buscando actualizaciones de JARVIS...
+  git pull --ff-only
+  if errorlevel 1 (
+    echo.
+    echo  [!] NO PUDE ACTUALIZAR JARVIS. Lee el mensaje de arriba y mandaselo a Claude.
+    echo.
+  )
+) else (
+  echo.
+  echo  [!] Esta carpeta no es una copia de GitHub: JARVIS no se actualiza solo.
+  echo      Para que se actualice, instalalo con: git clone https://github.com/ITvastian/jarvis.git
+  echo.
+)
 if not exist .env copy .env.example .env >nul
 node server.js
 pause
