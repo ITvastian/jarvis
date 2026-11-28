@@ -241,12 +241,16 @@ function listarSesiones() {
   return top;
 }
 
-async function preguntarAClaude(texto, sesionId) {
-  const args = ['-p', '--output-format', 'json', '--append-system-prompt', SISTEMA];
+// Modelo para JARVIS (vacío = el que use tu Claude Code). "sonnet" o "haiku" responden más rápido que "opus".
+const MODELO = (E.JARVIS_MODELO || '').trim();
+// Argumentos comunes a las dos formas de llamar a Claude Code
+function argsClaude(sesionId) {
+  const args = ['--append-system-prompt', SISTEMA];
   // Conectores completos solo con ACCIONES=si (así sus funciones de escritura pasan por la autorización en pantalla)
   const permitidas = [...new Set([...HERRAMIENTAS, ...(ACCIONES ? [...CONFIRMAR, ...CONECTORES] : [])])];
   if (permitidas.length) args.push('--allowedTools', permitidas.join(','));
   if (CONFIG_ACCIONES) args.push('--settings', CONFIG_ACCIONES.ajustes, '--mcp-config', CONFIG_ACCIONES.mcp);
+  if (MODELO) args.push('--model', MODELO);
   let cwd = CARPETA;
   if (sesionId) {
     if (!UUID.test(sesionId)) throw new Error('id de sesión inválido');
@@ -256,6 +260,12 @@ async function preguntarAClaude(texto, sesionId) {
     if (s && s.carpeta && fs.existsSync(s.carpeta)) cwd = s.carpeta; // Claude Code guarda cada chat por carpeta
   }
   if (!fs.existsSync(cwd)) cwd = os.homedir();
+  return { args, cwd };
+}
+
+async function preguntarAClaude(texto, sesionId) {
+  const base = argsClaude(sesionId);
+  const args = ['-p', '--output-format', 'json', ...base.args], cwd = base.cwd;
   // El texto va por stdin, nunca como argumento de la línea de comandos.
   const r = await correr(CLAUDE_BIN, args, { entrada: texto, cwd, tiempo: TIEMPO_MAX });
   const crudo = r.out.trim();
@@ -276,6 +286,68 @@ async function preguntarAClaude(texto, sesionId) {
     error: !!o.is_error,
     denegados: (o.permission_denials || []).map(d => d.tool_name).filter(Boolean),
   };
+}
+
+// ---------- Claude Code en vivo ----------
+// Un solo proceso queda abierto entre preguntas (stream-json): no se vuelve a arrancar Claude Code
+// ni a reconectar los conectores en cada pregunta, y la respuesta llega a medida que se escribe.
+const MINUTOS_VIVO = parseFloat(E.JARVIS_MINUTOS_VIVO || '20');
+let vivo = null; // { proc, sesionId, turno, buf, err, inactivo }
+function cerrarVivo() { if (!vivo) return; try { vivo.proc.stdin.end(); vivo.proc.kill(); } catch {} clearTimeout(vivo.inactivo); vivo = null; }
+function abrirVivo(sesionId) {
+  const base = argsClaude(sesionId);
+  const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', ...base.args];
+  const win = process.platform === 'win32';
+  const proc = spawn(win ? q(CLAUDE_BIN) : CLAUDE_BIN, win ? args.map(q) : args, { cwd: base.cwd, shell: win, env: process.env, windowsHide: true });
+  const v = { proc, sesionId: sesionId || null, turno: null, buf: '', err: '', inactivo: null };
+  proc.stdout.setEncoding('utf8'); proc.stderr.setEncoding('utf8');
+  proc.stderr.on('data', d => { v.err = (v.err + d).slice(-4000); });
+  proc.stdout.on('data', d => {
+    v.buf += d; let i;
+    while ((i = v.buf.indexOf('\n')) >= 0) {
+      const linea = v.buf.slice(0, i).trim(); v.buf = v.buf.slice(i + 1);
+      if (!linea) continue; let o; try { o = JSON.parse(linea); } catch { continue; }
+      if (o.session_id) v.sesionId = o.session_id;
+      const t = v.turno; if (!t) continue;
+      if (o.type === 'stream_event' && o.event) {
+        const ev = o.event;
+        if (ev.type === 'content_block_delta' && ev.delta && ev.delta.type === 'text_delta') { t.conDeltas = true; t.alTexto(ev.delta.text); }
+        else if (ev.type === 'message_start' && t.conDeltas) t.alTexto('\n');
+      } else if (o.type === 'assistant' && o.message && !t.conDeltas) {
+        // Sin fragmentos parciales: se usa el mensaje completo
+        const txt = (o.message.content || []).filter(b => b.type === 'text').map(b => b.text).join('');
+        if (txt) t.alTexto(txt + '\n');
+      } else if (o.type === 'result') {
+        v.turno = null; clearTimeout(t.reloj);
+        t.ok({ respuesta: o.result || (o.is_error ? 'Hubo un error en Claude Code.' : ''), sesionId: o.session_id || v.sesionId,
+          error: !!o.is_error, denegados: (o.permission_denials || []).map(d => d.tool_name).filter(Boolean), ms: o.duration_ms || 0 });
+        programarCierreVivo(v);
+      }
+    }
+  });
+  const morir = motivo => {
+    if (vivo === v) vivo = null;
+    if (v.turno) { const t = v.turno; v.turno = null; clearTimeout(t.reloj); t.mal(new Error(motivo)); }
+  };
+  proc.on('error', e => morir(String(e.message || e)));
+  proc.on('close', () => morir((v.err.trim() || 'Claude Code se cerró').slice(-600)));
+  return v;
+}
+function programarCierreVivo(v) {
+  clearTimeout(v.inactivo);
+  v.inactivo = setTimeout(() => { if (vivo === v && !v.turno) cerrarVivo(); }, MINUTOS_VIVO * 60e3);
+}
+function preguntarEnVivo(texto, sesionId, alTexto) {
+  return new Promise((ok, mal) => {
+    // Se reutiliza el proceso abierto si es de esta misma conversación; si no, se abre uno para ella
+    const reutilizar = vivo && !vivo.turno && sesionId && vivo.sesionId === sesionId;
+    if (!reutilizar) { cerrarVivo(); vivo = abrirVivo(sesionId); }
+    const v = vivo;
+    clearTimeout(v.inactivo);
+    v.turno = { alTexto, ok, mal, conDeltas: false,
+      reloj: setTimeout(() => { cerrarVivo(); mal(new Error('Claude Code tardó demasiado.')); }, TIEMPO_MAX) };
+    v.proc.stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: texto }] } }) + '\n');
+  });
 }
 
 // ---------- ElevenLabs ----------
@@ -472,6 +544,7 @@ const servidor = http.createServer(async (req, res) => {
         nombre: NOMBRE, idioma: IDIOMA, escucha: STT,
         claude: { ok: !!versionClaude, version: versionClaude },
         // la llave nunca sale del servidor
+        pausa: parseInt(E.JARVIS_PAUSA || '1800', 10), modelo: MODELO || null,
         voz: { tipo: VOZ_TIPO, ok: VOZ_TIPO === 'navegador' || !!ELEVEN_KEY, vozId: VOZ, modelo: MODELO_VOZ, nombreNavegador: VOZ_NAV },
         herramientas: [...new Set([...HERRAMIENTAS, ...(ACCIONES ? [...CONFIRMAR, ...CONECTORES] : [])])], acciones: ACCIONES, confirmar: ACCIONES ? CONFIRMAR : [], correo: CORREO_LISTO ? CORREO.usuario : '', carpeta: CARPETA,
       });
@@ -488,6 +561,25 @@ const servidor = http.createServer(async (req, res) => {
       const r = await correr(CLAUDE_BIN, ['mcp', 'list'], { tiempo: 45000, cwd: CARPETA });
       const lineas = (r.out || r.err).split('\n').map(s => s.trim()).filter(l => l && !/^checking/i.test(l));
       return json(res, 200, { lineas });
+    }
+    if (req.method === 'POST' && url.pathname === '/api/preguntar-vivo') {
+      const { texto, sesionId, nueva } = JSON.parse((await leerCuerpo(req, 200000)).toString('utf8') || '{}');
+      if (!texto || typeof texto !== 'string') return json(res, 400, { error: 'Falta texto' });
+      if (nueva) cerrarVivo();
+      res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
+      const enviar = o => { try { res.write(JSON.stringify(o) + '\n'); } catch {} };
+      let algo = false;
+      try {
+        const r = await preguntarEnVivo(texto.slice(0, 20000), sesionId || null, d => { algo = true; enviar({ t: 'd', x: d }); });
+        enviar({ t: 'fin', ...r });
+      } catch (e) {
+        // Si el modo en vivo falla antes de responder, se intenta de la forma clásica (un proceso por pregunta)
+        if (!algo) {
+          try { enviar({ t: 'fin', ...(await preguntarAClaude(texto.slice(0, 20000), sesionId || null)), clasico: true }); }
+          catch (e2) { enviar({ t: 'error', error: e2.message }); }
+        } else enviar({ t: 'error', error: e.message });
+      }
+      return res.end();
     }
     if (req.method === 'POST' && url.pathname === '/api/preguntar') {
       const { texto, sesionId } = JSON.parse((await leerCuerpo(req, 200000)).toString('utf8') || '{}');
@@ -526,6 +618,7 @@ servidor.listen(PUERTO, '127.0.0.1', async () => {
   if (ACCIONES && CONECTORES.length) console.log(`  Conectores: ${CONECTORES.join(', ')}`);
   if (!ACCIONES && CONECTORES.length) console.log('  Conectores: IGNORADOS (necesitan JARVIS_ACCIONES=si)');
   if (ACCIONES) console.log(`  Envío de correo: ${CORREO_LISTO ? 'desde ' + CORREO.usuario : 'SIN CONFIGURAR (CORREO_USUARIO y CORREO_CLAVE_APP en .env)'}`);
+  console.log(`  Modelo: ${MODELO || 'el predeterminado de tu Claude Code'} · Claude Code queda abierto entre preguntas (${MINUTOS_VIVO} min)`);
   console.log(`  Contraseña: ${LOGIN_ACTIVO ? 'activa' : 'SIN CONFIGURAR (pon JARVIS_CLAVE en .env)'}`);
   // Enlace para la página de GitHub Pages (sin "&": así lo abre bien también Windows)
   const enlace = ORIGEN_PAGINA ? `${PAGINA}#jarvis=${PUERTO},${TOKEN}` : '';

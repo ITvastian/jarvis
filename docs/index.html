@@ -524,6 +524,7 @@ async function cargarEstado(){
     $('#titulo').textContent = e.nombre.toUpperCase().split('').join('.') + '.';
     document.title = e.nombre;
     $('#pClaude').className = 'punto ' + (e.claude.ok?'ok':''); $('#tClaude').textContent = e.claude.ok ? (e.claude.version||'').split(' ')[0] : 'NO HALLADO';
+    S.pausa = e.pausa || 1800;
     S.vozTipo = e.voz.tipo; S.vozNombre = e.voz.nombreNavegador || '';
     $('#pVoz').className = 'punto ' + (e.voz.ok?'ok':''); $('#tVoz').textContent = e.voz.ok ? (S.vozTipo==='navegador'?'CHROME':'ELEVENLABS') : 'FALTA LLAVE';
     $('#tEsc').textContent = e.escucha==='elevenlabs' ? 'ELEVENLABS' : 'NAVEGADOR';
@@ -694,22 +695,129 @@ async function decir(texto){
   volverAEsperar();
 }
 $('#bStop').addEventListener('click', callar);
-function callar(){ salida.pause(); if ('speechSynthesis' in window){ S.callado = true; speechSynthesis.cancel(); } }
+function callar(){ if (S.hablador) S.hablador.cancelar(); salida.pause(); if ('speechSynthesis' in window){ S.callado = true; speechSynthesis.cancel(); } }
 // Tras responder vuelve directo a esperar "Jarvis": ya no queda escuchando sin el nombre
 function volverAEsperar(){ estado('espera'); if (S.atento) iniciarAtento(); }
 
 // ---------- preguntar a Claude Code ----------
+// Hablador en vivo: recibe la respuesta por pedazos y la va diciendo en orden, sin esperar al final.
+function crearHablador(){
+  let pendientes = 0, cerrado = false, cancelado = false, empezo = false, resolver;
+  const terminado = new Promise(r => resolver = r);
+  let cadena = Promise.resolve();
+  const revisar = () => { if (cerrado && pendientes <= 0){ clearInterval(S.relevo); S.hablandoNav = false; resolver(); } };
+  const empezar = () => {
+    if (empezo) return; empezo = true;
+    pararReconocimiento(); estado('hablando');
+    if (S.vozTipo === 'navegador'){
+      S.callado = false; S.hablandoNav = true; clearInterval(S.relevo);
+      if (vozNav && !vozNav.localService)
+        S.relevo = setInterval(() => { if (speechSynthesis.speaking){ speechSynthesis.pause(); speechSynthesis.resume(); } }, 10000);
+    }
+  };
+  return {
+    terminado,
+    get empezo(){ return empezo; },
+    decir(t){
+      t = (t || '').replace(/[*_#`>|~]+/g, ' ').trim();
+      if (cancelado || !t) return;
+      empezar();
+      if (S.vozTipo === 'navegador'){
+        for (const parte of trozosParaVoz(t)){
+          pendientes++;
+          const u = new SpeechSynthesisUtterance(parte);
+          if (vozNav) u.voice = vozNav; u.lang = vozNav ? vozNav.lang : S.idioma; u.rate = 1.05; u.pitch = .95;
+          u.onboundary = () => { S.pulso = 1; };
+          u.onend = u.onerror = () => { pendientes--; revisar(); };
+          speechSynthesis.speak(u);
+        }
+      } else {
+        // ElevenLabs: se pide el audio ya (en paralelo) y se reproduce en orden
+        pendientes++;
+        const audio = api('/api/hablar', { texto: t }).catch(e => { aviso('Voz: ' + e.message); return null; });
+        cadena = cadena.then(async () => {
+          const blob = await audio;
+          if (blob && !cancelado){
+            asegurarAudio(); if (ctx.state === 'suspended') await ctx.resume();
+            if (salida.src) URL.revokeObjectURL(salida.src);
+            salida.src = URL.createObjectURL(blob);
+            try{ await salida.play(); await new Promise(ok => { salida.onended = ok; salida.onpause = ok; }); }catch{}
+          }
+          pendientes--; revisar();
+        });
+      }
+    },
+    cerrar(){ cerrado = true; revisar(); },
+    cancelar(){
+      cancelado = true; cerrado = true; pendientes = 0;
+      try{ speechSynthesis.cancel(); }catch{} try{ salida.pause(); }catch{}
+      revisar();
+    },
+  };
+}
+// Corta el texto que va llegando en oraciones completas para decirlas apenas están listas
+function sacarOraciones(buf, final){
+  const listas = [];
+  let i, desde = 0;
+  const re = /[.!?…](?=\s)|\n/g;
+  while ((i = re.exec(buf)) !== null){
+    const fin = i.index + i[0].length;
+    if (fin - desde < 12 && buf[i.index] !== '\n') continue;   // evita cortar "Sr." o "1." sueltos
+    const o = buf.slice(desde, fin).trim(); if (o) listas.push(o); desde = fin;
+  }
+  let resto = buf.slice(desde);
+  if (final && resto.trim()){ listas.push(resto.trim()); resto = ''; }
+  return { listas, resto };
+}
+
 async function preguntar(texto){
   texto = (texto||'').trim(); if (!texto || S.ocupado) return;
   S.ocupado = true; log('yo', texto); estado('pensando'); pararReconocimiento();
+  const t0 = performance.now();
+  const h = crearHablador(); S.hablador = h;
+  let linea = null, mostrado = '', buf = '', primeraVoz = 0;
+  const mostrar = t => {
+    if (!linea){ log('el', ''); linea = $('#log').lastElementChild; }
+    linea.textContent = t; $('#log').scrollTop = 1e9;
+  };
+  const hablarListas = final => {
+    const r = sacarOraciones(buf, final); buf = r.resto;
+    for (const o of r.listas){ if (!primeraVoz) primeraVoz = performance.now(); h.decir(o); }
+  };
   try{
-    const r = await api('/api/preguntar', { texto, sesionId: S.sesion || null });
-    if (r.sesionId && r.sesionId !== S.sesion){ S.sesion = r.sesionId; cargarSesiones(); }
-    log('el', r.respuesta || '(sin respuesta)');
-    if (r.denegados && r.denegados.length) log('sis', 'Bloqueado por permisos: ' + [...new Set(r.denegados)].join(', ') + '. Para permitirlo, agrégalo a JARVIS_HERRAMIENTAS en .env.');
-    S.ocupado = false;
-    await decir(r.respuesta);
-  }catch(e){ S.ocupado = false; log('sis', 'Error: '+e.message); volverAEsperar(); }
+    const resp = await fetch(BASE + '/api/preguntar-vivo', { method:'POST', headers:cab({'Content-Type':'application/json'}),
+      body: JSON.stringify({ texto, sesionId: S.sesion || null, nueva: !S.sesion }) });
+    if (resp.status === 401){ let d={}; try{ d = await resp.json(); }catch{} if (d.error === 'sesion'){ cerrarSesion(false); throw new Error('inicia sesión'); } desconectado('llave'); throw new Error('falta la llave de enlace'); }
+    if (!resp.ok || !resp.body) throw new Error('Error ' + resp.status);
+    const lector = resp.body.getReader(), dec = new TextDecoder();
+    let pend = '', fin = null;
+    while (true){
+      const { value, done } = await lector.read(); if (done) break;
+      pend += dec.decode(value, { stream:true });
+      let k;
+      while ((k = pend.indexOf('\n')) >= 0){
+        const l = pend.slice(0, k); pend = pend.slice(k + 1); if (!l.trim()) continue;
+        const o = JSON.parse(l);
+        if (o.t === 'd'){ mostrado += o.x; buf += o.x; mostrar(mostrado.trim()); hablarListas(false); }
+        else if (o.t === 'fin') fin = o;
+        else if (o.t === 'error') throw new Error(o.error);
+      }
+    }
+    if (!fin) throw new Error('La respuesta se cortó.');
+    if (fin.sesionId && fin.sesionId !== S.sesion){ S.sesion = fin.sesionId; cargarSesiones(); }
+    // El texto final manda (por si algo no llegó por pedazos)
+    if (!mostrado.trim()){ buf = fin.respuesta || ''; mostrar(buf || '(sin respuesta)'); }
+    else if (fin.respuesta) mostrar(fin.respuesta);
+    hablarListas(true);
+    if (fin.denegados && fin.denegados.length) log('sis', 'Bloqueado por permisos: ' + [...new Set(fin.denegados)].join(', ') + '.');
+    const seg = x => (x / 1000).toFixed(1).replace('.', ',') + ' s';
+    log('sis', `⏱ empezó a hablar en ${primeraVoz ? seg(primeraVoz - t0) : '—'} · respuesta completa en ${seg(performance.now() - t0)}${fin.clasico ? ' (modo clásico)' : ''}`);
+  }catch(e){ log('sis', 'Error: ' + e.message); }
+  S.ocupado = false;
+  h.cerrar();
+  if (h.empezo) await h.terminado;
+  if (S.hablador === h) S.hablador = null;
+  volverAEsperar();
 }
 
 // ---------- escuchar ----------
@@ -749,7 +857,13 @@ let atento = { charlaHasta: 0, esperaOrden: 0, reintentos: 0, despertado: false 
 
 // Captura de la orden: arranca al oír el nombre al inicio y junta TODO lo que sigue,
 // aunque Chrome lo entregue en varios pedazos, hasta una pausa corta.
-const PAUSA_FIN = 1300;          // ms de silencio que cierran la orden
+const PAUSA_EXTRA = 1500;        // ms extra si la frase quedó a medias ("...y", "...para")
+// Palabras con las que una frase queda claramente incompleta
+const A_MEDIAS = /\b(y|e|o|u|ni|que|de|del|a|al|en|con|para|por|pero|porque|como|cuando|donde|si|el|la|los|las|un|una|unos|unas|mi|mis|tu|tus|su|sus|le|les|me|te|se|nos|hasta|desde|sobre|entre|sin|mas|tambien|este|esta|ese|esa|muy|mas|osea|bueno|eh|em|este)$/;
+const pausaFin = () => {
+  const ultimo = sinTildes([...cap.partes, cap.interino].join(' ')).replace(/[\s,.:;!?¿¡]+$/, '');
+  return (S.pausa || 1800) + (A_MEDIAS.test(ultimo) ? PAUSA_EXTRA : 0);
+};
 const ESPERA_ORDEN = 8000;       // si solo dijiste "Jarvis", cuánto espera la orden
 let cap = { activa: false, partes: [], interino: '', timer: null, aviso: false };
 function reiniciarCaptura(){ clearTimeout(cap.timer); cap = { activa: false, partes: [], interino: '', timer: null, aviso: false }; }
@@ -770,7 +884,7 @@ function programarCierre(){
   clearTimeout(cap.timer);
   const nada = !cap.partes.join('').trim() && !cap.interino;
   if (nada && !cap.aviso){ cap.aviso = true; log('sis', '¿Sí? Te escucho…'); }
-  cap.timer = setTimeout(cerrarCaptura, nada ? ESPERA_ORDEN : PAUSA_FIN);
+  cap.timer = setTimeout(cerrarCaptura, nada ? ESPERA_ORDEN : pausaFin());
 }
 function despertar(resto){
   cap.activa = true; cap.partes = resto ? [resto] : [];
