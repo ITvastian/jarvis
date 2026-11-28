@@ -71,6 +71,56 @@ const TOKEN = (() => {
   try { fs.writeFileSync(ARCHIVO_TOKEN, t, { mode: 0o600 }); } catch {}
   return t;
 })();
+// ---------- Login con Google (solo nombre, correo y foto) ----------
+const GOOGLE_CLIENT_ID = (E.GOOGLE_CLIENT_ID || '').trim();
+const CORREOS = (E.JARVIS_CORREOS || '').toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
+const LOGIN_ACTIVO = !!GOOGLE_CLIENT_ID;
+const SESION_HORAS = parseFloat(E.JARVIS_SESION_HORAS || '72');
+const cripto = require('crypto');
+let clavesCache = { claves: [], vence: 0 };
+async function clavesGoogle(forzar) {
+  if (!forzar && Date.now() < clavesCache.vence) return clavesCache.claves;
+  const r = await fetch('https://www.googleapis.com/oauth2/v3/certs');
+  if (!r.ok) throw new Error('No pude contactar a Google para verificar el login.');
+  const j = await r.json();
+  const m = /max-age=(\d+)/.exec(r.headers.get('cache-control') || '');
+  clavesCache = { claves: j.keys || [], vence: Date.now() + (m ? +m[1] * 1000 : 3600e3) };
+  return clavesCache.claves;
+}
+async function verificarGoogle(credencial) {
+  const partes = String(credencial || '').split('.');
+  if (partes.length !== 3) throw new Error('Credencial de Google inválida.');
+  const [h, p, s] = partes;
+  const cab = JSON.parse(Buffer.from(h, 'base64url').toString('utf8'));
+  const dat = JSON.parse(Buffer.from(p, 'base64url').toString('utf8'));
+  if (cab.alg !== 'RS256') throw new Error('Firma de Google no reconocida.');
+  let jwk = (await clavesGoogle()).find(k => k.kid === cab.kid);
+  if (!jwk) jwk = (await clavesGoogle(true)).find(k => k.kid === cab.kid);
+  if (!jwk) throw new Error('Firma de Google no reconocida.');
+  const ok = cripto.verify('RSA-SHA256', Buffer.from(`${h}.${p}`), cripto.createPublicKey({ key: jwk, format: 'jwk' }), Buffer.from(s, 'base64url'));
+  if (!ok) throw new Error('La firma de Google no es válida.');
+  if (!['accounts.google.com', 'https://accounts.google.com'].includes(dat.iss)) throw new Error('Emisor inválido.');
+  if (dat.aud !== GOOGLE_CLIENT_ID) throw new Error('Esta credencial es de otra aplicación.');
+  if (!dat.exp || dat.exp * 1000 < Date.now() - 60e3) throw new Error('La credencial de Google venció; vuelve a intentar.');
+  if (!dat.email || dat.email_verified === false) throw new Error('Tu cuenta de Google no tiene un correo verificado.');
+  if (!CORREOS.length) throw new Error(`Falta autorizar tu correo: agrega JARVIS_CORREOS=${dat.email} en el archivo .env y reinicia JARVIS.`);
+  if (!CORREOS.includes(dat.email.toLowerCase())) throw new Error(`Acceso denegado para ${dat.email}.`);
+  return dat;
+}
+// Sesión firmada (sobrevive a reinicios; se invalida si cambias la llave de enlace)
+function firmarSesion(email, exp) {
+  const cuerpo = Buffer.from(JSON.stringify({ e: email, x: exp })).toString('base64url');
+  return `${cuerpo}.${cripto.createHmac('sha256', TOKEN + '|sesion').update(cuerpo).digest('base64url')}`;
+}
+function sesionValida(s) {
+  const [cuerpo, firma] = String(s || '').split('.');
+  if (!cuerpo || !firma) return false;
+  const esperada = cripto.createHmac('sha256', TOKEN + '|sesion').update(cuerpo).digest('base64url');
+  if (firma.length !== esperada.length || !cripto.timingSafeEqual(Buffer.from(firma), Buffer.from(esperada))) return false;
+  try { const d = JSON.parse(Buffer.from(cuerpo, 'base64url').toString('utf8')); return d.x > Date.now() && CORREOS.includes(String(d.e).toLowerCase()); }
+  catch { return false; }
+}
+
 function tokenValido(t) {
   const a = Buffer.from(String(t || '')), b = Buffer.from(TOKEN);
   return a.length === b.length && require('crypto').timingSafeEqual(a, b);
@@ -272,7 +322,7 @@ const servidor = http.createServer(async (req, res) => {
         if (req.method === 'OPTIONS') {
           res.writeHead(204, {
             'Access-Control-Allow-Methods': 'GET, POST',
-            'Access-Control-Allow-Headers': 'Content-Type, X-Jarvis-Token',
+            'Access-Control-Allow-Headers': 'Content-Type, X-Jarvis-Token, X-Jarvis-Sesion',
             'Access-Control-Allow-Private-Network': 'true',
             'Access-Control-Max-Age': '600',
           });
@@ -287,6 +337,21 @@ const servidor = http.createServer(async (req, res) => {
         if (req.headers['sec-fetch-site'] && !['same-origin', 'none'].includes(req.headers['sec-fetch-site']))
           return json(res, 403, { error: 'Origen no permitido' });
       }
+
+      // ---- Login con Google ----
+      if (req.method === 'GET' && url.pathname === '/api/ping')
+        return json(res, 200, { nombre: NOMBRE, login: LOGIN_ACTIVO, clientId: GOOGLE_CLIENT_ID, correosConfigurados: CORREOS.length > 0 });
+      if (req.method === 'POST' && url.pathname === '/api/login') {
+        if (!LOGIN_ACTIVO) return json(res, 400, { error: 'El login con Google no está configurado (GOOGLE_CLIENT_ID en .env).' });
+        const { credential } = JSON.parse((await leerCuerpo(req, 20000)).toString('utf8') || '{}');
+        try {
+          const p = await verificarGoogle(credential);
+          const exp = Date.now() + SESION_HORAS * 3600e3;
+          return json(res, 200, { sesion: firmarSesion(p.email, exp), expira: exp, email: p.email, nombre: p.given_name || p.name || p.email, foto: p.picture || '' });
+        } catch (e) { return json(res, 403, { error: e.message }); }
+      }
+      if (LOGIN_ACTIVO && !sesionValida(req.headers['x-jarvis-sesion']))
+        return json(res, 401, { error: 'sesion', detalle: 'Inicia sesión con tu cuenta de Google.' });
     }
 
     if (req.method === 'GET' && url.pathname === '/api/estado') {
@@ -345,6 +410,7 @@ servidor.listen(PUERTO, '127.0.0.1', async () => {
   const v = await revisarClaude();
   console.log(`  Claude Code: ${v ? `${v}  (${CLAUDE_BIN})` : 'NO encontrado. Instálalo (ver LEEME) o pon su ruta completa en CLAUDE_BIN dentro de .env'}`);
   console.log(`  Herramientas permitidas sin preguntar: ${HERRAMIENTAS.join(', ') || '(ninguna)'}`);
+  console.log(`  Login con Google: ${!LOGIN_ACTIVO ? 'desactivado (falta GOOGLE_CLIENT_ID en .env)' : CORREOS.length ? 'activo para ' + CORREOS.join(', ') : 'activo, pero FALTA JARVIS_CORREOS en .env'}`);
   // Enlace para la página de GitHub Pages (sin "&": así lo abre bien también Windows)
   const enlace = ORIGEN_PAGINA ? `${PAGINA}#jarvis=${PUERTO},${TOKEN}` : '';
   if (enlace) console.log(`  Página en GitHub: ${PAGINA}\n  (se abre con tu llave de enlace; no compartas ese enlace completo)`);
