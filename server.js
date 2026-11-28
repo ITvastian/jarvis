@@ -58,7 +58,9 @@ const CONFIRMAR = (E.JARVIS_CONFIRMAR || 'Bash,PowerShell,Write,Edit,MultiEdit,N
 const CONECTORES = (E.JARVIS_CONECTORES || 'Gmail,Google Calendar').split(',').map(s => s.trim().replace(/^claude\.ai\s+/i, '')).filter(Boolean)
   .map(n => 'mcp__claude_ai_' + n.replace(/[^A-Za-z0-9_-]/g, '_'));
 // Funciones de conectores que cambian algo: siempre piden autorización en pantalla
-const PATRON_ESCRITURA = 'mcp__.+__[A-Za-z_]*(create|update|delete|send|move|respond|reply|modify|remove|cancel|draft|write|trash|archive|insert|patch|post|upload)[A-Za-z_]*';
+// Regla segura: en cualquier conector, todo lo que NO sea leer/buscar/listar pide autorización
+// (enviar, responder, reenviar, borrar, mover, etiquetar, marcar como spam, crear eventos…).
+const PATRON_ESCRITURA = 'mcp__[A-Za-z0-9_-]+?__(?!(?:get|list|search|read|find|fetch|query|describe|count|check)(?:_|$))[A-Za-z0-9_]+';
 const CORREO = {
   usuario: (E.CORREO_USUARIO || '').trim(), clave: (E.CORREO_CLAVE_APP || '').replace(/\s+/g, ''),
   host: E.CORREO_SMTP || 'smtp.gmail.com', puerto: parseInt(E.CORREO_PUERTO || '465', 10),
@@ -350,7 +352,12 @@ function describir(herr, d) {
   if (herr === 'Edit' || herr === 'MultiEdit' || herr === 'NotebookEdit')
     return { titulo: 'MODIFICAR UN ARCHIVO', lineas: [['Archivo', d.file_path || d.notebook_path],
       ...(d.old_string != null ? [['Cambia', corto(d.old_string, 300)], ['Por', corto(d.new_string, 300)]] : [])], nota: '' };
-  return { titulo: 'USAR ' + String(herr).replace(/^mcp__/, '').toUpperCase(), lineas: [['Datos', corto(JSON.stringify(d, null, 1), 1200)]], nota: '' };
+  // Conectores (Gmail, Calendar…): conector + acción, y cada dato en su fila
+  const m = /^mcp__(?:claude_ai_)?(.+?)__(.+)$/.exec(String(herr)) || [];
+  const conector = (m[1] || String(herr)).replace(/_/g, ' '), accion = (m[2] || '').replace(/_/g, ' ');
+  const filas = Object.entries(d).slice(0, 12).map(([k, v]) =>
+    [k.replace(/_/g, ' '), corto(typeof v === 'string' ? v : JSON.stringify(v, null, 1), 700)]);
+  return { titulo: `${conector.toUpperCase()}: ${accion.toUpperCase()}`, lineas: filas.length ? filas : [['Datos', '(sin datos)']], nota: '' };
 }
 
 function pedirAutorizacion(herr, datos) {
