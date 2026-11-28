@@ -524,7 +524,7 @@ async function cargarEstado(){
     $('#titulo').textContent = e.nombre.toUpperCase().split('').join('.') + '.';
     document.title = e.nombre;
     $('#pClaude').className = 'punto ' + (e.claude.ok?'ok':''); $('#tClaude').textContent = e.claude.ok ? (e.claude.version||'').split(' ')[0] : 'NO HALLADO';
-    S.pausa = e.pausa || 1800;
+    S.pausa = e.pausa || 1800; S.herramientas = e.herramientas || [];
     S.vozTipo = e.voz.tipo; S.vozNombre = e.voz.nombreNavegador || '';
     $('#pVoz').className = 'punto ' + (e.voz.ok?'ok':''); $('#tVoz').textContent = e.voz.ok ? (S.vozTipo==='navegador'?'CHROME':'ELEVENLABS') : 'FALTA LLAVE';
     $('#tEsc').textContent = e.escucha==='elevenlabs' ? 'ELEVENLABS' : 'NAVEGADOR';
@@ -770,6 +770,31 @@ function sacarOraciones(buf, final){
   return { listas, resto };
 }
 
+// Si un conector quedó bloqueado, se ofrece habilitarlo con un clic y repetir la pregunta
+function avisarBloqueo(denegados, pregunta){
+  const permitidas = S.herramientas || [];
+  const conectores = [...new Set(denegados.map(t => (/^(mcp__claude_ai_[A-Za-z0-9_-]+?)__/.exec(t) || [])[1]).filter(Boolean))]
+    .filter(pref => !permitidas.includes(pref));
+  log('sis', 'Bloqueado por permisos: ' + denegados.join(', ') + '.');
+  for (const pref of conectores){
+    const nombre = pref.replace('mcp__claude_ai_', '').replace(/_/g, ' ');
+    const p = $('#log').lastElementChild;
+    const b = document.createElement('button'); b.className = 'btn'; b.style.cssText = 'margin:6px 8px 0 0;padding:6px 12px';
+    b.textContent = 'PERMITIR ' + nombre.toUpperCase();
+    b.title = `Leer, buscar y listar en ${nombre} sin preguntar; crear, enviar, compartir o borrar seguirá pidiendo AUTORIZAR.`;
+    b.onclick = async () => {
+      b.disabled = true;
+      try{
+        await api('/api/permitir-conector', { prefijo: pref });
+        await cargarEstado();
+        log('sis', `${nombre} habilitado. Repito tu pregunta…`);
+        preguntar(pregunta);
+      }catch(e){ b.disabled = false; aviso(e.message); }
+    };
+    p.appendChild(document.createElement('br')); p.appendChild(b);
+  }
+}
+
 async function preguntar(texto){
   texto = (texto||'').trim(); if (!texto || S.ocupado) return;
   S.ocupado = true; log('yo', texto); estado('pensando'); pararReconocimiento();
@@ -809,7 +834,7 @@ async function preguntar(texto){
     if (!mostrado.trim()){ buf = fin.respuesta || ''; mostrar(buf || '(sin respuesta)'); }
     else if (fin.respuesta) mostrar(fin.respuesta);
     hablarListas(true);
-    if (fin.denegados && fin.denegados.length) log('sis', 'Bloqueado por permisos: ' + [...new Set(fin.denegados)].join(', ') + '.');
+    if (fin.denegados && fin.denegados.length) avisarBloqueo([...new Set(fin.denegados)], texto);
     const seg = x => (x / 1000).toFixed(1).replace('.', ',') + ' s';
     log('sis', `⏱ empezó a hablar en ${primeraVoz ? seg(primeraVoz - t0) : '—'} · respuesta completa en ${seg(performance.now() - t0)}${fin.clasico ? ' (modo clásico)' : ''}`);
   }catch(e){ log('sis', 'Error: ' + e.message); }

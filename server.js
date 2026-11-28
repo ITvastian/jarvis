@@ -258,6 +258,10 @@ async function detectarConectores() {
   return lineas;
 }
 let conectoresListos = Promise.resolve();
+// Conectores habilitados con el botón PERMITIR de la página (se guardan en tu PC, fuera del repo)
+const ARCHIVO_EXTRA = path.join(__dirname, '.jarvis-config', 'conectores-extra.json');
+let CONECTORES_EXTRA = (() => { try { return JSON.parse(fs.readFileSync(ARCHIVO_EXTRA, 'utf8')).filter(x => /^mcp__claude_ai_[A-Za-z0-9_-]+$/.test(x)); } catch { return []; } })();
+const conectoresPermitidos = () => [...new Set([...CONECTORES, ...CONECTORES_EXTRA])];
 
 // Modelo para JARVIS (vacío = el que use tu Claude Code). "sonnet" o "haiku" responden más rápido que "opus".
 const MODELO = (E.JARVIS_MODELO || '').trim();
@@ -265,7 +269,7 @@ const MODELO = (E.JARVIS_MODELO || '').trim();
 function argsClaude(sesionId) {
   const args = ['--append-system-prompt', SISTEMA];
   // Conectores completos solo con ACCIONES=si (así sus funciones de escritura pasan por la autorización en pantalla)
-  const permitidas = [...new Set([...HERRAMIENTAS, ...(ACCIONES ? [...CONFIRMAR, ...CONECTORES] : [])])];
+  const permitidas = [...new Set([...HERRAMIENTAS, ...(ACCIONES ? [...CONFIRMAR, ...conectoresPermitidos()] : [])])];
   if (permitidas.length) args.push('--allowedTools', permitidas.join(','));
   if (CONFIG_ACCIONES) args.push('--settings', CONFIG_ACCIONES.ajustes, '--mcp-config', CONFIG_ACCIONES.mcp);
   if (MODELO) args.push('--model', MODELO);
@@ -566,7 +570,7 @@ const servidor = http.createServer(async (req, res) => {
         // la llave nunca sale del servidor
         pausa: parseInt(E.JARVIS_PAUSA || '1800', 10), modelo: MODELO || null,
         voz: { tipo: VOZ_TIPO, ok: VOZ_TIPO === 'navegador' || !!ELEVEN_KEY, vozId: VOZ, modelo: MODELO_VOZ, nombreNavegador: VOZ_NAV },
-        herramientas: [...new Set([...HERRAMIENTAS, ...(ACCIONES ? [...CONFIRMAR, ...CONECTORES] : [])])], acciones: ACCIONES, confirmar: ACCIONES ? CONFIRMAR : [], correo: CORREO_LISTO ? CORREO.usuario : '', carpeta: CARPETA,
+        herramientas: [...new Set([...HERRAMIENTAS, ...(ACCIONES ? [...CONFIRMAR, ...conectoresPermitidos()] : [])])], acciones: ACCIONES, confirmar: ACCIONES ? CONFIRMAR : [], correo: CORREO_LISTO ? CORREO.usuario : '', carpeta: CARPETA,
       });
     }
     if (req.method === 'GET' && url.pathname === '/api/sistema') {
@@ -580,6 +584,18 @@ const servidor = http.createServer(async (req, res) => {
     if (req.method === 'GET' && url.pathname === '/api/conectores') {
       const lineas = await (conectoresListos = detectarConectores().catch(() => []));
       return json(res, 200, { lineas, permitidos: ACCIONES ? CONECTORES_NOMBRES : [] });
+    }
+    if (req.method === 'POST' && url.pathname === '/api/permitir-conector') {
+      const { prefijo } = JSON.parse((await leerCuerpo(req, 2000)).toString('utf8') || '{}');
+      if (!ACCIONES) return json(res, 400, { error: 'Los conectores necesitan JARVIS_ACCIONES=si en el .env.' });
+      if (!/^mcp__claude_ai_[A-Za-z0-9_-]+$/.test(prefijo || '')) return json(res, 400, { error: 'Conector inválido.' });
+      if (!CONECTORES_EXTRA.includes(prefijo)) {
+        CONECTORES_EXTRA.push(prefijo);
+        fs.mkdirSync(path.dirname(ARCHIVO_EXTRA), { recursive: true });
+        fs.writeFileSync(ARCHIVO_EXTRA, JSON.stringify(CONECTORES_EXTRA, null, 2));
+      }
+      cerrarVivo(); // el próximo mensaje abre Claude Code con el permiso nuevo
+      return json(res, 200, { ok: true });
     }
     if (req.method === 'POST' && url.pathname === '/api/preguntar-vivo') {
       const { texto, sesionId, nueva } = JSON.parse((await leerCuerpo(req, 200000)).toString('utf8') || '{}');
@@ -638,7 +654,8 @@ servidor.listen(PUERTO, '127.0.0.1', async () => {
   else {
     conectoresListos = detectarConectores().catch(() => []);
     await conectoresListos;
-    console.log(`  Conectores${CONECTORES_AUTO ? ' (todos los de tu cuenta)' : ''}: ${CONECTORES_NOMBRES.join(', ') || 'ninguno encontrado'}`);
+    console.log(`  Conectores${CONECTORES_AUTO ? ' (todos los de tu cuenta)' : ' (lista del .env)'}: ${CONECTORES_NOMBRES.join(', ') || 'ninguno encontrado'}`);
+    if (CONECTORES_EXTRA.length) console.log(`  Conectores permitidos desde la página: ${CONECTORES_EXTRA.map(x => x.replace('mcp__claude_ai_', '').replace(/_/g, ' ')).join(', ')}`);
   }
   if (ACCIONES) console.log(`  Envío de correo: ${CORREO_LISTO ? 'desde ' + CORREO.usuario : 'SIN CONFIGURAR (CORREO_USUARIO y CORREO_CLAVE_APP en .env)'}`);
   console.log(`  Modelo: ${MODELO || 'el predeterminado de tu Claude Code'} · Claude Code queda abierto entre preguntas (${MINUTOS_VIVO} min)`);
