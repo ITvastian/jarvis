@@ -697,7 +697,7 @@ async function decir(texto){
 }
 $('#bStop').addEventListener('click', callar);
 function callar(){ salida.pause(); if ('speechSynthesis' in window){ S.callado = true; speechSynthesis.cancel(); } }
-function volverAEsperar(){ estado('espera'); if (S.atento) iniciarAtento(); }
+function volverAEsperar(){ estado('espera'); if (S.atento){ seguirCharla(); iniciarAtento(); } }
 
 // ---------- preguntar a Claude Code ----------
 async function preguntar(texto){
@@ -733,29 +733,90 @@ function escucharUnaVez(){
 }
 function pararReconocimiento(){ if (rec){ const r=rec; rec=null; r.onend=null; try{ r.abort(); }catch{} } }
 
-// Modo atento: escucha continua; actúa al oír el nombre
+// ---------- Modo atento: micrófono siempre abierto, solo reacciona a "Jarvis" ----------
+// Espera el nombre → (pitido) → escucha la orden → responde → sigue escuchando unos segundos para
+// continuar la charla sin repetir el nombre. "Gracias", "listo" o el silencio vuelven a la espera.
+const VENTANA_CHARLA = 9000;   // ms que sigue escuchando después de responder
+const sinTildes = t => String(t).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+function patronNombre(){
+  const n = sinTildes(S.nombre).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // El reconocedor a veces escribe el nombre de otra forma: se aceptan las variantes más comunes
+  const variantes = n === 'jarvis' ? 'jarvis|yarvis|harvis|jarbis|yarbis|jervis|yervis|charvis|jarvi|garvis|llarvis' : n;
+  return new RegExp(`(^|[^a-z])(${variantes})([^a-z]|$)`);
+}
+const DESPEDIDAS = /^(gracias|muchas gracias|listo|nada|nada mas|eso es todo|eso era todo|chau|adios|hasta luego|ok gracias|perfecto gracias)[.!¡ ]*$/;
+let atento = { charlaHasta: 0, esperaOrden: 0, reintentos: 0, despertado: false };
+
 function iniciarAtento(){
   if (!S.atento || S.ocupado || S.estado==='hablando' || !SR) return;
   pararReconocimiento();
   asegurarMic().catch(()=>{});
-  const nombre = S.nombre.toLowerCase();
-  let esperandoOrden = false, temporizador;
-  rec = new SR(); rec.lang = S.idioma; rec.continuous = true; rec.interimResults = false;
+  const reNombre = patronNombre();
+  rec = new SR(); rec.lang = S.idioma; rec.continuous = true; rec.interimResults = true; rec.maxAlternatives = 3;
+  const enCharla = () => Date.now() < atento.charlaHasta || Date.now() < atento.esperaOrden;
   rec.onresult = e => {
-    const t = e.results[e.results.length-1][0].transcript.trim(); const tl = t.toLowerCase();
-    if (esperandoOrden){ clearTimeout(temporizador); esperandoOrden=false; return preguntar(t); }
-    const i = tl.indexOf(nombre); if (i < 0) return;
-    const orden = t.slice(i + nombre.length).replace(/^[\s,.:;!?¿¡]+/,'');
-    if (orden.length > 2) preguntar(orden);
-    else { esperandoOrden = true; estado('escuchando'); log('sis','¿Sí? Te escucho…'); temporizador = setTimeout(()=>{ esperandoOrden=false; estado('atento'); }, 8000); }
+    const r = e.results[e.results.length - 1];
+    const alts = Array.from(r).map(a => a.transcript.trim());
+    const texto = alts[0];
+    // Interino: si aparece el nombre, se avisa al instante (pitido y luz)
+    if (!r.isFinal){
+      if (enCharla()){ $('#txt').value = texto; return; }
+      if (!atento.despertado && alts.some(a => reNombre.test(sinTildes(a)))){ atento.despertado = true; pitido(660); estado('escuchando'); }
+      if (atento.despertado) $('#txt').value = texto;
+      return;
+    }
+    $('#txt').value = '';
+    const final = sinTildes(texto).trim();
+    // 1) Dentro de la charla: todo lo que digas es para JARVIS
+    if (enCharla()){
+      atento.charlaHasta = atento.esperaOrden = 0; atento.despertado = false;
+      if (DESPEDIDAS.test(final)){ log('sis', 'Conversación terminada. Di “' + S.nombre + '” cuando me necesites.'); estado('atento'); return; }
+      const sinNombre = texto.replace(new RegExp('^\\s*' + reNombre.source.replace('(^|[^a-z])', ''), 'i'), '').replace(/^[\s,.:;!?¿¡]+/, '');
+      return preguntar(sinNombre || texto);
+    }
+    // 2) Fuera de la charla: solo si aparece el nombre
+    const alt = alts.find(a => reNombre.test(sinTildes(a)));
+    atento.despertado = false;
+    if (!alt){ if (S.estado === 'escuchando') estado('atento'); return; }
+    const m = reNombre.exec(sinTildes(alt));
+    const desde = m.index + m[0].length - (m[3] ? m[3].length : 0);
+    const orden = alt.slice(desde).replace(/^[\s,.:;!?¿¡]+/, '').trim();
+    if (orden.length > 2) return preguntar(orden);
+    // Solo dijo el nombre: espera la orden
+    if (S.estado !== 'escuchando') pitido(660);
+    atento.esperaOrden = Date.now() + 8000; estado('escuchando'); log('sis', '¿Sí? Te escucho…');
+    setTimeout(() => { if (S.atento && !S.ocupado && Date.now() >= atento.esperaOrden && S.estado === 'escuchando') estado('atento'); }, 8100);
   };
-  rec.onend = () => { if (S.atento && !S.ocupado && S.estado!=='hablando') setTimeout(iniciarAtento, 300); };
-  estado('atento'); try{ rec.start(); }catch{}
+  rec.onerror = e => {
+    if (e.error === 'not-allowed' || e.error === 'service-not-allowed'){
+      activarAtento(false); aviso('El navegador bloqueó el micrófono. Permite el micrófono para esta página y vuelve a pulsar ATENTO.');
+    } else if (e.error === 'network') atento.reintentos++;
+  };
+  rec.onstart = () => { atento.reintentos = 0; };
+  rec.onend = () => {
+    if (!S.atento || S.ocupado || S.estado === 'hablando') return;
+    // Chrome corta la escucha continua cada tanto: se reinicia sola (más lento si hay errores de red)
+    setTimeout(iniciarAtento, atento.reintentos ? Math.min(10000, 1000 * atento.reintentos) : 250);
+  };
+  if (!enCharla() && S.estado !== 'escuchando') estado('atento');
+  try{ rec.start(); }catch{}
+}
+// Se llama al terminar de responder: abre la ventana de charla
+function seguirCharla(){
+  if (!S.atento) return;
+  atento.charlaHasta = Date.now() + VENTANA_CHARLA;
+  estado('escuchando');
+  setTimeout(() => { if (S.atento && !S.ocupado && S.estado === 'escuchando' && Date.now() >= atento.charlaHasta && Date.now() >= atento.esperaOrden) estado('atento'); }, VENTANA_CHARLA + 100);
+}
+function activarAtento(si){
+  S.atento = si; $('#bAtento').classList.toggle('on', si); $('#atentoTxt').textContent = si ? 'SÍ' : 'NO';
+  try{ localStorage.setItem('jarvis-atento', si ? '1' : '0'); }catch{}
+  if (si){ iniciarAtento(); }
+  else { atento.charlaHasta = atento.esperaOrden = 0; pararReconocimiento(); if (S.estado === 'atento' || S.estado === 'escuchando') estado('espera'); }
 }
 $('#bAtento').onclick = () => {
-  S.atento = !S.atento; $('#bAtento').classList.toggle('on', S.atento); $('#atentoTxt').textContent = S.atento?'SÍ':'NO';
-  if (S.atento){ log('sis', `Modo atento: di “${S.nombre}” seguido de tu orden.`); iniciarAtento(); }
-  else { pararReconocimiento(); estado('espera'); }
+  activarAtento(!S.atento);
+  if (S.atento) log('sis', `Modo atento: micrófono abierto. Di “${S.nombre}” y tu orden.`);
 };
 
 // Grabación para ElevenLabs (pulsa para empezar, vuelve a pulsar o suelta ESPACIO para terminar)
@@ -828,8 +889,8 @@ $('#enlazar').onclick = () => { location.href = BASE + '/enlazar'; };
 window.addEventListener('hashchange', () => { if (/jarvis=/.test(location.hash)) location.reload(); });
 // ---------- Autorización de acciones (correos, comandos, archivos) ----------
 let azActual = null, azSonado = new Set();
-function pitido(){
-  try{ asegurarAudio(); const o = ctx.createOscillator(), g = ctx.createGain(); o.type = 'sine'; o.frequency.value = 880;
+function pitido(hz){
+  try{ asegurarAudio(); const o = ctx.createOscillator(), g = ctx.createGain(); o.type = 'sine'; o.frequency.value = hz || 880;
     g.gain.setValueAtTime(.0001, ctx.currentTime); g.gain.exponentialRampToValueAtTime(.18, ctx.currentTime + .02);
     g.gain.exponentialRampToValueAtTime(.0001, ctx.currentTime + .35); o.connect(g); g.connect(ctx.destination); o.start(); o.stop(ctx.currentTime + .4); }catch{}
 }
@@ -866,6 +927,7 @@ setInterval(() => {
 
 let iniciado = false;
 function iniciar(){
+  try{ if (localStorage.getItem('jarvis-atento') === '1' && SR && S.escucha !== 'elevenlabs' && !S.atento) setTimeout(() => activarAtento(true), 800); }catch{}
   cargarEstado(); cargarSistema(); cargarSesiones();
   $('#usuarioTxt').textContent = SES ? 'VERIFICADO' : (S.ping && S.ping.login ? '—' : 'SIN CLAVE');
   if (!iniciado){ iniciado = true; setInterval(cargarSistema, 3000); setInterval(revisarPendientes, 1500); }
