@@ -105,6 +105,31 @@
 
   /* ---- derecha ---- */
   .sesiones{flex:1;min-height:0;display:flex;flex-direction:column}
+  /* Historial de chats plegable: clic en su barra */
+  .sesiones h3{cursor:pointer;user-select:none;gap:8px;margin-bottom:0}
+  .sesiones h3:hover{color:var(--c2)}
+  .sesiones h3 .ses-actual{margin-left:auto;max-width:42%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;letter-spacing:0;display:none}
+  .sesiones h3 .ses-recargar{margin-left:auto;color:var(--c);text-decoration:none;font-family:var(--mono);font-size:13px;padding:0 4px}
+  .sesiones h3 .ses-recargar:hover{color:#fff;text-shadow:0 0 6px var(--c)}
+  .sesiones h3:hover .plegar{border-color:var(--c)}
+  .sesiones ul{margin-top:8px}
+  .sesiones.plegada{flex:0 0 auto}
+  .sesiones.plegada ul{display:none}
+  .sesiones.plegada .plegar{transform:rotate(180deg)}
+  .sesiones.plegada .ses-actual{display:block}
+  .sesiones.plegada .ses-recargar{margin-left:0}
+  /* Conectores: sube y crece cuando el historial está plegado */
+  .panel-con{flex:0 1 auto;max-height:30%;overflow:auto;transition:max-height .3s}
+  .sesiones.plegada ~ .panel-con{flex:1;max-height:none}
+  .sesiones h3 > span{white-space:nowrap}
+  .con-fila{display:flex;align-items:center;gap:8px;padding:5px 6px;border-left:2px solid var(--cd);margin-bottom:3px;
+    background:linear-gradient(90deg,rgba(25,181,255,.08),transparent);min-width:0}
+  .con-fila i{width:7px;height:7px;border-radius:50%;flex:none;background:var(--bad);box-shadow:0 0 6px var(--bad)}
+  .con-fila.ok{border-left-color:var(--c)} .con-fila.ok i{background:var(--ok);box-shadow:0 0 6px var(--ok)}
+  .con-fila.med i{background:var(--warn);box-shadow:0 0 6px var(--warn)}
+  .con-fila b{font-weight:normal;color:#e6f6fb;font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+  .con-fila span{margin-left:auto;font-family:var(--disp);font-size:8px;letter-spacing:.15em;color:rgba(61,255,181,.75);flex:none}
+  .con-fila.med span{color:var(--warn)} .con-fila.mal span{color:var(--bad)}
   .sesiones ul{list-style:none;overflow-y:auto;flex:1;scrollbar-width:thin;scrollbar-color:var(--c) transparent}
   .sesiones li{font-size:11.5px;padding:6px 6px;border-left:2px solid transparent;cursor:pointer;color:var(--c2)}
   .sesiones li small{display:block;color:rgba(127,227,255,.45);font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -368,11 +393,11 @@
     </div>
 
     <div class="panel sesiones">
-      <h3>CHATS DE CLAUDE CODE <small><a href="#" id="recargar" style="color:var(--c)">↻</a></small></h3>
+      <h3 id="plegarSes" title="Mostrar u ocultar el historial"><span>CHATS DE CLAUDE CODE</span><small class="ses-actual" id="sesActual"></small><a href="#" id="recargar" class="ses-recargar" title="Actualizar la lista">↻</a><button class="plegar" id="plegarSesBtn" aria-expanded="true" aria-label="Plegar historial"><svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button></h3>
       <ul id="sesiones"><li class="activa" data-id="">◆ Nueva conversación<small>empieza un chat nuevo de JARVIS</small></li></ul>
     </div>
 
-    <div class="panel" style="max-height:30%;overflow:auto">
+    <div class="panel panel-con">
       <h3>CONECTORES <small><a href="#" id="verCon" style="color:var(--c)">revisar</a></small></h3>
       <div id="conectores" style="font-size:11px;line-height:1.5;color:var(--c2)">Pulsa “revisar” para ver los conectores (MCP) que Claude Code tiene disponibles: correo, calendario, etc.</div>
     </div>
@@ -631,18 +656,42 @@ function marcarSesion(){
   const li = document.querySelector(`#sesiones li[data-id="${S.sesion}"]`);
   const t = S.sesion ? (li ? li.firstChild.textContent : S.sesion.slice(0,8)) : 'nueva conversación';
   $('#sesTxt').textContent = t; $('#chatTxt').textContent = S.sesion ? 'RETOMADO' : 'NUEVO';
+  $('#sesActual').textContent = t; $('#sesActual').title = t;
 }
+// ---------- historial de chats plegable ----------
+function plegarSesiones(plegado){
+  $('.sesiones').classList.toggle('plegada', plegado);
+  $('#plegarSesBtn').setAttribute('aria-expanded', String(!plegado));
+  $('#plegarSesBtn').setAttribute('aria-label', plegado ? 'Desplegar historial' : 'Plegar historial');
+  try{ localStorage.setItem('jarvis-sesiones-plegado', plegado ? '1' : '0'); }catch{}
+}
+$('#plegarSes').addEventListener('click', e => {
+  if (e.target.closest('#recargar')) return;   // ↻ solo actualiza la lista
+  plegarSesiones(!$('.sesiones').classList.contains('plegada'));
+});
+try{ if (localStorage.getItem('jarvis-sesiones-plegado') === '1') plegarSesiones(true); }catch{}
 $('#sesiones').addEventListener('click', e=>{
   const li = e.target.closest('li'); if (!li) return;
   S.sesion = li.dataset.id; marcarSesion();
   log('sis', S.sesion ? `Conectado al chat: ${li.firstChild.textContent}` : 'Nueva conversación.');
 });
-$('#recargar').onclick = e=>{ e.preventDefault(); cargarSesiones(); };
+$('#recargar').onclick = e=>{ e.preventDefault(); e.stopPropagation(); cargarSesiones(); };
+// Conectores: una fila por conector, con su estado (sin las direcciones técnicas)
+function pintarConectores(lineas){
+  const e = t => String(t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const filas = lineas.map(l => {
+    const m = /^(.+?):\s+(.*)$/.exec(l); if (!m) return null;
+    const nombre = m[1].replace(/^claude\.ai\s+/i, '');
+    const est = /✓|connected/i.test(m[2]) && !/failed|✗/i.test(m[2]) ? 'ok' : /needs auth|autentic/i.test(m[2]) ? 'med' : 'mal';
+    const txt = { ok: 'CONECTADO', med: 'FALTA INICIAR SESIÓN', mal: 'SIN CONEXIÓN' }[est];
+    return `<div class="con-fila ${est}" title="${e(l)}"><i></i><b>${e(nombre)}</b><span>${txt}</span></div>`;
+  }).filter(Boolean);
+  $('#conectores').innerHTML = filas.length ? filas.join('') : 'No hay conectores. Agrégalos en claude.ai → Configuración → Conectores.';
+}
 $('#verCon').onclick = async e=>{
   e.preventDefault(); $('#conectores').textContent = 'Revisando…';
-  try{ const { lineas } = await api('/api/conectores'); cargarEstado();
-    $('#conectores').innerHTML = lineas.length ? lineas.map(l=>`<div>${l.replace(/</g,'&lt;').replace(/✓|Connected/,'<span style="color:var(--ok)">$&</span>').replace(/✗|Failed|Needs authentication/,'<span style="color:var(--bad)">$&</span>')}</div>`).join('') : 'Claude Code no tiene conectores configurados.';
-  }catch(err){ $('#conectores').textContent = 'Error: '+err.message; }
+  try{ const { lineas } = await api('/api/conectores'); cargarEstado(); pintarConectores(lineas); }
+  catch(err){ $('#conectores').textContent = 'Error: '+err.message; }
 };
 
 // ---------- audio: nivel para animar el reactor ----------
