@@ -747,45 +747,66 @@ function patronNombre(){
 const DESPEDIDAS = /^(gracias|muchas gracias|listo|nada|nada mas|eso es todo|eso era todo|chau|adios|hasta luego|ok gracias|perfecto gracias)[.!¡ ]*$/;
 let atento = { charlaHasta: 0, esperaOrden: 0, reintentos: 0, despertado: false };
 
+// Captura de la orden: arranca al oír el nombre al inicio y junta TODO lo que sigue,
+// aunque Chrome lo entregue en varios pedazos, hasta una pausa corta.
+const PAUSA_FIN = 1300;          // ms de silencio que cierran la orden
+const ESPERA_ORDEN = 8000;       // si solo dijiste "Jarvis", cuánto espera la orden
+let cap = { activa: false, partes: [], interino: '', timer: null, aviso: false };
+function reiniciarCaptura(){ clearTimeout(cap.timer); cap = { activa: false, partes: [], interino: '', timer: null, aviso: false }; }
+function quitarNombre(reNombre, texto){
+  const m = reNombre.exec(sinTildes(texto));
+  if (!m) return null;
+  return texto.slice(m[0].length - (m[3] ? m[3].length : 0)).replace(/^[\s,.:;!?¿¡]+/, '').trim();
+}
+function cerrarCaptura(){
+  if (!cap.activa) return;
+  if (cap.interino){ programarCierre(); return; }       // todavía estás hablando
+  const orden = cap.partes.join(' ').replace(/\s+/g, ' ').trim();
+  reiniciarCaptura(); $('#txt').value = '';
+  if (orden.length < 2 || DESPEDIDAS.test(sinTildes(orden))){ if (S.estado === 'escuchando') estado('atento'); return; }
+  preguntar(orden);
+}
+function programarCierre(){
+  clearTimeout(cap.timer);
+  const nada = !cap.partes.join('').trim() && !cap.interino;
+  if (nada && !cap.aviso){ cap.aviso = true; log('sis', '¿Sí? Te escucho…'); }
+  cap.timer = setTimeout(cerrarCaptura, nada ? ESPERA_ORDEN : PAUSA_FIN);
+}
+function despertar(resto){
+  cap.activa = true; cap.partes = resto ? [resto] : [];
+  pitido(660); estado('escuchando');
+}
+
 function iniciarAtento(){
   if (!S.atento || S.ocupado || S.estado==='hablando' || !SR) return;
   pararReconocimiento();
   asegurarMic().catch(()=>{});
   const reNombre = patronNombre();
   rec = new SR(); rec.lang = S.idioma; rec.continuous = true; rec.interimResults = true; rec.maxAlternatives = 3;
-  const enCharla = () => Date.now() < atento.charlaHasta || Date.now() < atento.esperaOrden;
   rec.onresult = e => {
-    const r = e.results[e.results.length - 1];
-    const alts = Array.from(r).map(a => a.transcript.trim());
-    const texto = alts[0];
-    // Interino: si aparece el nombre, se avisa al instante (pitido y luz)
-    if (!r.isFinal){
-      if (enCharla()){ $('#txt').value = texto; return; }
-      if (!atento.despertado && alts.some(a => reNombre.test(sinTildes(a)))){ atento.despertado = true; pitido(660); estado('escuchando'); }
-      if (atento.despertado) $('#txt').value = texto;
-      return;
+    // Se recorren TODOS los pedazos nuevos: un mismo aviso puede traer el final de "Jarvis"
+    // y el comienzo de la orden.
+    let interino = '';
+    for (let i = e.resultIndex; i < e.results.length; i++){
+      const r = e.results[i];
+      const alts = Array.from(r).map(x => x.transcript.trim()).filter(Boolean);
+      if (!alts.length) continue;
+      if (r.isFinal){
+        const sinNombre = alts.map(t => quitarNombre(reNombre, t)).find(x => x !== null);
+        if (cap.activa) cap.partes.push(sinNombre != null ? sinNombre : alts[0]);
+        else if (sinNombre != null) despertar(sinNombre);   // la frase empieza con el nombre
+      } else {
+        interino += (interino ? ' ' : '') + alts[0];
+        if (!cap.activa && alts.some(t => quitarNombre(reNombre, t) !== null)) despertar('');
+      }
     }
-    $('#txt').value = '';
-    const final = sinTildes(texto).trim();
-    // 1) Dentro de la charla: todo lo que digas es para JARVIS
-    if (enCharla()){
-      atento.charlaHasta = atento.esperaOrden = 0; atento.despertado = false;
-      if (DESPEDIDAS.test(final)){ log('sis', 'Conversación terminada. Di “' + S.nombre + '” cuando me necesites.'); estado('atento'); return; }
-      const sinNombre = texto.replace(new RegExp('^\\s*' + reNombre.source.replace('(^|[^a-z])', ''), 'i'), '').replace(/^[\s,.:;!?¿¡]+/, '');
-      return preguntar(sinNombre || texto);
+    if (cap.activa){
+      // Si el interino aún trae el nombre al principio, se muestra sin él
+      const sinN = quitarNombre(reNombre, interino);
+      cap.interino = (sinN != null ? sinN : interino).trim();
+      $('#txt').value = [...cap.partes, cap.interino].filter(Boolean).join(' ');
+      programarCierre();
     }
-    // 2) Fuera de la charla: solo si aparece el nombre
-    const alt = alts.find(a => reNombre.test(sinTildes(a)));
-    atento.despertado = false;
-    if (!alt){ if (S.estado === 'escuchando') estado('atento'); return; }
-    const m = reNombre.exec(sinTildes(alt));
-    const desde = m.index + m[0].length - (m[3] ? m[3].length : 0);
-    const orden = alt.slice(desde).replace(/^[\s,.:;!?¿¡]+/, '').trim();
-    if (orden.length > 2) return preguntar(orden);
-    // Solo dijo el nombre: espera la orden
-    if (S.estado !== 'escuchando') pitido(660);
-    atento.esperaOrden = Date.now() + 8000; estado('escuchando'); log('sis', '¿Sí? Te escucho…');
-    setTimeout(() => { if (S.atento && !S.ocupado && Date.now() >= atento.esperaOrden && S.estado === 'escuchando') estado('atento'); }, 8100);
   };
   rec.onerror = e => {
     if (e.error === 'not-allowed' || e.error === 'service-not-allowed'){
@@ -798,7 +819,7 @@ function iniciarAtento(){
     // Chrome corta la escucha continua cada tanto: se reinicia sola (más lento si hay errores de red)
     setTimeout(iniciarAtento, atento.reintentos ? Math.min(10000, 1000 * atento.reintentos) : 250);
   };
-  if (!enCharla() && S.estado !== 'escuchando') estado('atento');
+  if (!cap.activa && S.estado !== 'escuchando') estado('atento');
   try{ rec.start(); }catch{}
 }
 // Se llama al terminar de responder: abre la ventana de charla
@@ -812,7 +833,7 @@ function activarAtento(si){
   S.atento = si; $('#bAtento').classList.toggle('on', si); $('#atentoTxt').textContent = si ? 'SÍ' : 'NO';
   try{ localStorage.setItem('jarvis-atento', si ? '1' : '0'); }catch{}
   if (si){ iniciarAtento(); }
-  else { atento.charlaHasta = atento.esperaOrden = 0; pararReconocimiento(); if (S.estado === 'atento' || S.estado === 'escuchando') estado('espera'); }
+  else { atento.charlaHasta = atento.esperaOrden = 0; reiniciarCaptura(); pararReconocimiento(); if (S.estado === 'atento' || S.estado === 'escuchando') estado('espera'); }
 }
 $('#bAtento').onclick = () => {
   activarAtento(!S.atento);
