@@ -442,21 +442,46 @@ function elegirVozNavegador(){
   };
   elegir(); speechSynthesis.onvoiceschanged = elegir;
 }
+// Corta en trozos naturales: solo después de . ! ? ; : … seguidos de espacio (nunca antes de ¿ o ¡),
+// y junta frases cortas hasta ~220 caracteres para que la voz fluya.
+function trozosParaVoz(texto){
+  const limpio = texto.replace(/[*_#`>|~]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!limpio) return [];
+  const frases = limpio.split(/(?<=[.!?;:…])\s+/);
+  const trozos = []; let actual = '';
+  for (const f of frases){
+    if (actual && (actual + ' ' + f).length > 220){ trozos.push(actual); actual = f; }
+    else actual = actual ? actual + ' ' + f : f;
+  }
+  if (actual) trozos.push(actual);
+  // Una frase larguísima sin puntos: se parte por comas para no pasar el límite de Chrome
+  return trozos.flatMap(t => t.length <= 300 ? [t] : t.split(/(?<=,)\s+/).reduce((acc, c) => {
+    if (acc.length && (acc[acc.length-1] + ' ' + c).length <= 220) acc[acc.length-1] += ' ' + c; else acc.push(c);
+    return acc;
+  }, []));
+}
 function decirNavegador(texto){
   return new Promise(ok => {
     speechSynthesis.cancel();
-    // Chrome corta las frases largas: se habla de a una oración
-    const partes = texto.replace(/\s+/g,' ').match(/[^.!?¿¡;:]+[.!?;:]*|\S+/g) || [texto];
-    let i = 0;
-    const siguiente = () => {
-      if (S.callado || i >= partes.length) { S.hablandoNav = false; return ok(); }
-      const u = new SpeechSynthesisUtterance(partes[i++].trim());
-      if (vozNav) u.voice = vozNav; u.lang = vozNav ? vozNav.lang : S.idioma; u.rate = 1.03; u.pitch = .95;
+    const partes = trozosParaVoz(texto);
+    if (!partes.length){ S.hablandoNav = false; return ok(); }
+    S.callado = false; S.hablandoNav = true;
+    let pendientes = partes.length, terminado = false;
+    const fin = () => { if (terminado) return; terminado = true; clearInterval(S.relevo); S.hablandoNav = false; ok(); };
+    // Todo se encola de una vez: el navegador enlaza un trozo con el siguiente sin silencios
+    for (const p of partes){
+      const u = new SpeechSynthesisUtterance(p);
+      if (vozNav) u.voice = vozNav; u.lang = vozNav ? vozNav.lang : S.idioma; u.rate = 1.05; u.pitch = .95;
       u.onboundary = () => { S.pulso = 1; };
-      u.onend = siguiente; u.onerror = siguiente;
+      u.onend = u.onerror = () => { if (--pendientes <= 0 || S.callado) fin(); };
       speechSynthesis.speak(u);
-    };
-    S.callado = false; S.hablandoNav = true; siguiente();
+    }
+    // Las voces "Google" de Chrome se cortan solas a los ~15 s; un relevo pausa/reanuda lo evita
+    clearInterval(S.relevo);
+    if (vozNav && !vozNav.localService)
+      S.relevo = setInterval(() => { if (!speechSynthesis.speaking) return; speechSynthesis.pause(); speechSynthesis.resume(); }, 10000);
+    // Seguro por si el navegador no avisa el final
+    const vigilar = setInterval(() => { if (!speechSynthesis.speaking && !speechSynthesis.pending){ clearInterval(vigilar); fin(); } }, 500);
   });
 }
 
