@@ -79,6 +79,19 @@
   .ala div b{color:#fff;font-weight:normal}
 
   .consola{display:grid;grid-template-columns:1fr;gap:6px}
+  /* Chat plegable: clic en la barra REGISTRO */
+  .consola h3{cursor:pointer;user-select:none;gap:10px}
+  .consola h3:hover{color:var(--c2)}
+  .consola h3 small{margin-left:auto;max-width:55%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .plegar{all:unset;display:grid;place-items:center;width:20px;height:20px;border:1px solid var(--cd);color:var(--c2);transition:transform .3s,border-color .2s}
+  .consola h3:hover .plegar{border-color:var(--c)}
+  .plegar svg{width:12px;height:12px;stroke:currentColor;fill:none;stroke-width:2.2}
+  .consola.plegada .plegar{transform:rotate(180deg)}
+  .nuevos{display:none;font-style:normal;font-family:var(--mono);letter-spacing:.05em;font-size:10px;color:#011;background:var(--c2);
+    padding:1px 6px;box-shadow:0 0 8px var(--c);animation:parpadeo 1.6s infinite}
+  .nuevos.hay{display:inline-block}
+  .log{transition:height .35s ease,padding .35s ease,opacity .3s}
+  .consola.plegada .log{height:0;padding-top:0;padding-bottom:0;opacity:0;overflow:hidden}
   .log{height:150px;overflow-y:auto;font-size:13px;line-height:1.45;padding:8px 12px;scrollbar-width:thin;scrollbar-color:var(--c) transparent}
   .log p{margin-bottom:6px}
   .log .yo{color:#cfefff} .log .yo::before{content:"TÚ › ";color:var(--c)}
@@ -300,7 +313,7 @@
     </div>
 
     <div class="consola panel">
-      <h3>REGISTRO <small id="sesTxt">nueva conversación</small></h3>
+      <h3 id="plegarLog" title="Mostrar u ocultar el chat"><span>REGISTRO</span><em class="nuevos" id="nuevos"></em><small id="sesTxt">nueva conversación</small><button class="plegar" id="plegarBtn" aria-expanded="true" aria-label="Plegar chat"><svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button></h3>
       <div class="log" id="log"></div>
       <div class="entrada">
         <input id="txt" placeholder="Escribe o mantén ESPACIO para hablar…" autocomplete="off">
@@ -445,7 +458,20 @@ setInterval(reloj, 1000); reloj();
 function log(tipo, texto){
   const p = document.createElement('p'); p.className = tipo; p.dataset.n = S.nombre.toUpperCase(); p.textContent = texto;
   $('#log').appendChild(p); $('#log').scrollTop = 1e9;
+  if (tipo !== 'sis' && $('.consola').classList.contains('plegada')){ noLeidos++; pintarNuevos(); }
 }
+// ---------- chat plegable ----------
+let noLeidos = 0;
+function pintarNuevos(){ const n = $('#nuevos'); n.textContent = noLeidos === 1 ? '1 NUEVO' : `${noLeidos} NUEVOS`; n.classList.toggle('hay', noLeidos > 0); }
+function plegarChat(plegado){
+  $('.consola').classList.toggle('plegada', plegado);
+  $('#plegarBtn').setAttribute('aria-expanded', String(!plegado));
+  $('#plegarBtn').setAttribute('aria-label', plegado ? 'Desplegar chat' : 'Plegar chat');
+  try{ localStorage.setItem('jarvis-chat-plegado', plegado ? '1' : '0'); }catch{}
+  if (!plegado){ noLeidos = 0; pintarNuevos(); setTimeout(() => { $('#log').scrollTop = 1e9; }, 360); }
+}
+$('#plegarLog').addEventListener('click', () => plegarChat(!$('.consola').classList.contains('plegada')));
+try{ if (localStorage.getItem('jarvis-chat-plegado') === '1') plegarChat(true); }catch{}
 function aviso(t){ const a=$('#aviso'); a.textContent=t; a.style.display='block'; clearTimeout(a._t); a._t=setTimeout(()=>a.style.display='none',7000); }
 const ETIQ = { espera:'EN ESPERA', escuchando:'ESCUCHANDO', pensando:'PROCESANDO', hablando:'HABLANDO', atento:'ATENTO' };
 function estado(e){
