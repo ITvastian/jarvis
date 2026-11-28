@@ -1,3 +1,4 @@
 .env
 .jarvis-token
+.jarvis-config/
 node_modules/

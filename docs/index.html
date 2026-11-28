@@ -175,6 +175,29 @@
   #login.confirmado .lg-caja{opacity:0;transition:opacity .5s}
   #login.confirmado .lg-bienvenida{opacity:1;transform:none}
 
+  /* ---- AUTORIZACIÓN ---- */
+  #autz{position:fixed;inset:0;z-index:35;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.72);backdrop-filter:blur(4px)}
+  #autz.visible{display:flex}
+  .az-caja{width:min(560px,94vw);max-height:88vh;display:flex;flex-direction:column;border:1px solid rgba(255,181,71,.45);
+    background:linear-gradient(180deg,rgba(28,20,6,.95),rgba(4,6,10,.97));box-shadow:0 0 50px rgba(255,181,71,.15);
+    clip-path:polygon(0 0,calc(100% - 18px) 0,100% 18px,100% 100%,18px 100%,0 calc(100% - 18px));animation:azEntra .25s ease-out}
+  @keyframes azEntra{from{transform:scale(.96);opacity:0}}
+  .az-top{display:flex;align-items:center;gap:10px;padding:14px 18px 10px;font-family:var(--disp);font-size:10px;letter-spacing:.25em;color:var(--warn)}
+  .az-top i{width:9px;height:9px;border-radius:50%;background:var(--warn);box-shadow:0 0 10px var(--warn);animation:parpadeo 1s infinite}
+  .az-top span:last-child{margin-left:auto;color:rgba(255,181,71,.6);letter-spacing:.1em}
+  .az-titulo{padding:0 18px 12px;font-family:var(--disp);font-size:17px;letter-spacing:.12em;color:#fff}
+  .az-cuerpo{overflow:auto;padding:0 18px;border-top:1px solid rgba(255,181,71,.15)}
+  .az-fila{display:grid;grid-template-columns:90px 1fr;gap:10px;padding:9px 0;border-bottom:1px solid rgba(255,255,255,.05);font-size:13px}
+  .az-fila b{font-weight:normal;color:rgba(255,181,71,.75);font-size:11px;letter-spacing:.12em;padding-top:2px}
+  .az-fila div{color:#f3f6f8;white-space:pre-wrap;word-break:break-word;max-height:220px;overflow:auto}
+  .az-nota{padding:10px 18px 0;font-size:11.5px;color:rgba(207,239,255,.6)}
+  .az-tiempo{height:2px;margin:12px 18px 0;background:rgba(255,181,71,.12)} .az-tiempo i{display:block;height:100%;background:var(--warn);transition:width 1s linear}
+  .az-botones{display:flex;gap:10px;padding:14px 18px 18px}
+  .az-botones button{flex:1;padding:13px;font-family:var(--disp);font-size:11px;letter-spacing:.22em;cursor:pointer;background:transparent;transition:all .2s}
+  #azNo{border:1px solid rgba(255,77,106,.6);color:#ffb3c0} #azNo:hover{background:rgba(255,77,106,.15);color:#fff}
+  #azSi{border:1px solid var(--c);color:#fff;background:rgba(25,181,255,.14)} #azSi:hover{background:rgba(25,181,255,.3);box-shadow:0 0 18px rgba(25,181,255,.4)}
+  .az-botones button:disabled{opacity:.4;cursor:wait}
+
   @media (max-width:1100px){.app{grid-template-columns:1fr;grid-template-rows:38px auto 1fr auto 104px;overflow:auto}.col.izq,.col.der{display:none}}
 </style>
 </head>
@@ -312,6 +335,18 @@
   </div>
 </div>
 <div class="aviso" id="aviso"></div>
+
+<!-- AUTORIZACIÓN DE ACCIONES -->
+<div id="autz">
+  <div class="az-caja">
+    <div class="az-top"><i></i><span>AUTORIZACIÓN REQUERIDA</span><span id="azCola"></span></div>
+    <div class="az-titulo" id="azTitulo">—</div>
+    <div class="az-cuerpo" id="azCuerpo"></div>
+    <div class="az-nota" id="azNota"></div>
+    <div class="az-tiempo"><i id="azBarra" style="width:100%"></i></div>
+    <div class="az-botones"><button id="azNo">DENEGAR</button><button id="azSi">AUTORIZAR</button></div>
+  </div>
+</div>
 
 <!-- LOGIN -->
 <div id="login">
@@ -749,11 +784,49 @@ $('#reconectar').onclick = intentarConectar;
 $('#enlazar').onclick = () => { location.href = BASE + '/enlazar'; };
 // Al volver de /enlazar la llave llega en el #: si la página ya estaba abierta, se aplica sin recargar
 window.addEventListener('hashchange', () => { if (/jarvis=/.test(location.hash)) location.reload(); });
+// ---------- Autorización de acciones (correos, comandos, archivos) ----------
+let azActual = null, azSonado = new Set();
+function pitido(){
+  try{ asegurarAudio(); const o = ctx.createOscillator(), g = ctx.createGain(); o.type = 'sine'; o.frequency.value = 880;
+    g.gain.setValueAtTime(.0001, ctx.currentTime); g.gain.exponentialRampToValueAtTime(.18, ctx.currentTime + .02);
+    g.gain.exponentialRampToValueAtTime(.0001, ctx.currentTime + .35); o.connect(g); g.connect(ctx.destination); o.start(); o.stop(ctx.currentTime + .4); }catch{}
+}
+const esc = t => String(t == null ? '' : t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+async function revisarPendientes(){
+  if ($('#login').classList.contains('visible')) return;
+  let d; try{ d = await api('/api/pendientes'); }catch{ return; }
+  const lista = d.pendientes || [];
+  if (!lista.length){ if (azActual){ azActual = null; $('#autz').className = ''; } return; }
+  const p = lista[0];
+  $('#azCola').textContent = lista.length > 1 ? `1 de ${lista.length}` : '';
+  if (azActual && azActual.id === p.id) return;
+  azActual = p;
+  $('#azTitulo').textContent = p.titulo;
+  $('#azCuerpo').innerHTML = p.lineas.map(([k, v]) => `<div class="az-fila"><b>${esc(k).toUpperCase()}</b><div>${esc(v)}</div></div>`).join('');
+  $('#azNota').textContent = p.nota || '';
+  $('#azSi').disabled = $('#azNo').disabled = false;
+  $('#autz').className = 'visible';
+  if (!azSonado.has(p.id)){ azSonado.add(p.id); pitido(); log('sis', 'Esperando tu autorización: ' + p.titulo.toLowerCase()); }
+}
+async function decidirAutz(aprobado){
+  if (!azActual) return;
+  $('#azSi').disabled = $('#azNo').disabled = true;
+  const id = azActual.id;
+  try{ await api('/api/decidir', { id, aprobado }); }catch(e){ aviso(e.message); }
+  log('sis', (aprobado ? 'Autorizado: ' : 'Denegado: ') + azActual.titulo.toLowerCase());
+  azActual = null; $('#autz').className = ''; revisarPendientes();
+}
+$('#azSi').onclick = () => decidirAutz(true);
+$('#azNo').onclick = () => decidirAutz(false);
+setInterval(() => {
+  if (azActual){ const resto = Math.max(0, 120000 - (Date.now() - azActual.creado)); $('#azBarra').style.width = (resto / 1200) + '%'; }
+}, 1000);
+
 let iniciado = false;
 function iniciar(){
   cargarEstado(); cargarSistema(); cargarSesiones();
   $('#usuarioTxt').textContent = SES ? 'VERIFICADO' : (S.ping && S.ping.login ? '—' : 'SIN CLAVE');
-  if (!iniciado){ iniciado = true; setInterval(cargarSistema, 3000); }
+  if (!iniciado){ iniciado = true; setInterval(cargarSistema, 3000); setInterval(revisarPendientes, 1500); }
 }
 
 // ---------- LOGIN ----------
