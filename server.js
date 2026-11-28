@@ -55,7 +55,7 @@ const CONFIRMAR = (E.JARVIS_CONFIRMAR || 'Bash,PowerShell,Write,Edit,MultiEdit,N
   .split(',').map(s => s.trim()).filter(Boolean);
 // Conectores de tu cuenta de Claude que JARVIS puede usar (nombres como en el panel, sin "claude.ai"):
 // p. ej. JARVIS_CONECTORES=Gmail,Google Calendar  →  mcp__claude_ai_Gmail, mcp__claude_ai_Google_Calendar
-const CONECTORES = (E.JARVIS_CONECTORES || '').split(',').map(s => s.trim().replace(/^claude\.ai\s+/i, '')).filter(Boolean)
+const CONECTORES = (E.JARVIS_CONECTORES || 'Gmail,Google Calendar').split(',').map(s => s.trim().replace(/^claude\.ai\s+/i, '')).filter(Boolean)
   .map(n => 'mcp__claude_ai_' + n.replace(/[^A-Za-z0-9_-]/g, '_'));
 // Funciones de conectores que cambian algo: siempre piden autorización en pantalla
 const PATRON_ESCRITURA = 'mcp__.+__[A-Za-z_]*(create|update|delete|send|move|respond|reply|modify|remove|cancel|draft|write|trash|archive|insert|patch|post|upload)[A-Za-z_]*';
