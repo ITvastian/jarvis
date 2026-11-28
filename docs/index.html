@@ -66,6 +66,13 @@
   .nucleo{transform-origin:300px 300px;transform:scale(calc(1 + var(--lvl) * .18));transition:transform .06s}
   .titulo{position:absolute;top:2%;left:50%;transform:translateX(-50%);font-family:var(--disp);font-weight:900;font-size:26px;letter-spacing:.35em;color:var(--c2)}
   .estado-txt{font-family:var(--disp);letter-spacing:.3em}
+  /* Mientras habla: núcleo en rojo con botón de stop */
+  #bStop{display:none;cursor:pointer}
+  #reactor.hablando #bStop{display:inline}
+  #reactor.hablando #estadoC{display:none}
+  #reactor.hablando .n-halo{fill:url(#gNucleoRojo)}
+  #reactor.hablando .n-disco{stroke:#ff4d4d;fill:rgba(30,2,4,.82);filter:drop-shadow(0 0 10px #ff2b2b)}
+  #bStop:hover rect{fill:#ff7070}
   .ala{position:absolute;top:50%;transform:translateY(-50%);width:170px;font-size:11px}
   .ala.izq{left:0;text-align:right} .ala.der{right:0}
   .ala div{padding:4px 8px;border-bottom:1px solid var(--cd);color:var(--c2)}
@@ -260,6 +267,7 @@
       <svg class="reactor" viewBox="0 0 600 600" id="reactor">
         <defs>
           <radialGradient id="gNucleo"><stop offset="0" stop-color="#e8fbff"/><stop offset=".35" stop-color="#7fe3ff"/><stop offset=".7" stop-color="#19b5ff" stop-opacity=".55"/><stop offset="1" stop-color="#19b5ff" stop-opacity="0"/></radialGradient>
+          <radialGradient id="gNucleoRojo"><stop offset="0" stop-color="#ffe8e8"/><stop offset=".35" stop-color="#ff7f7f"/><stop offset=".7" stop-color="#ff2b2b" stop-opacity=".55"/><stop offset="1" stop-color="#ff2b2b" stop-opacity="0"/></radialGradient>
         </defs>
         <circle cx="300" cy="300" r="292" fill="none" stroke="var(--cd)" stroke-width="1"/>
         <g class="gira" style="--t:120s" id="marcas"></g>
@@ -271,11 +279,17 @@
         <g class="gira" style="--t:40s"><circle cx="300" cy="300" r="136" fill="none" stroke="var(--c)" stroke-width="1" stroke-dasharray="80 20"/></g>
         <g id="barrasEq"></g>
         <g class="nucleo">
-          <circle cx="300" cy="300" r="112" fill="url(#gNucleo)" opacity=".55"/>
-          <circle cx="300" cy="300" r="96" fill="rgba(1,8,20,.78)" stroke="var(--c2)" stroke-width="2"/>
+          <circle class="n-halo" cx="300" cy="300" r="112" fill="url(#gNucleo)" opacity=".55"/>
+          <circle class="n-disco" cx="300" cy="300" r="96" fill="rgba(1,8,20,.78)" stroke="var(--c2)" stroke-width="2"/>
         </g>
         <text id="relojC" x="300" y="296" text-anchor="middle" font-family="Orbitron" font-weight="700" font-size="40" fill="#fff" class="glow">00:00</text>
         <text id="estadoC" x="300" y="332" text-anchor="middle" font-family="Orbitron" font-size="12" fill="var(--c2)" class="estado-txt">EN ESPERA</text>
+        <g id="bStop" role="button" aria-label="Detener voz">
+          <title>Detener (ESC)</title>
+          <circle cx="300" cy="300" r="96" fill="transparent"/>
+          <rect x="289" y="314" width="22" height="22" rx="3" fill="#ff4d4d" style="filter:drop-shadow(0 0 6px #ff2b2b)"/>
+          <text x="300" y="358" text-anchor="middle" font-family="Orbitron" font-size="10" fill="#ff9a9a" class="estado-txt">DETENER</text>
+        </g>
       </svg>
       <div class="ala der" id="alaDer">
         <div>VOZ <b id="vozTxt">—</b></div>
@@ -438,6 +452,7 @@ function estado(e){
   S.estado = e; $('#estadoC').textContent = ETIQ[e]; $('#modoTxt').textContent = ETIQ[e];
   document.documentElement.style.setProperty('--spin', e==='pensando'?4:e==='hablando'?2:e==='escuchando'?1.6:1);
   $('#bHablar').classList.toggle('on', e==='escuchando');
+  $('#reactor').classList.toggle('hablando', e==='hablando');
 }
 const fmtB = n => n>1e12?(n/1e12).toFixed(1)+' TB':(n/1e9).toFixed(1)+' GB';
 // ---------- conexión con el servidor de tu PC ----------
@@ -654,6 +669,7 @@ async function decir(texto){
   }catch(e){ if (!/pause|abort/i.test(e.message)) aviso('Voz: '+e.message); }
   volverAEsperar();
 }
+$('#bStop').addEventListener('click', callar);
 function callar(){ salida.pause(); if ('speechSynthesis' in window){ S.callado = true; speechSynthesis.cancel(); } }
 function volverAEsperar(){ estado('espera'); if (S.atento) iniciarAtento(); }
 
