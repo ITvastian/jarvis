@@ -351,7 +351,6 @@
 
   <!-- BOTONES -->
   <div class="dock">
-    <button id="bHablar" title="Hablar (o mantén ESPACIO)"><span class="aro"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></span>HABLAR</button>
     <button id="bAtento" title="Siempre atento: di el nombre y luego tu orden"><span class="aro"><svg viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></span>ATENTO</button>
     <button id="bCorreo" title="Resumen de correo"><span class="aro"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="1"/><path d="M3 7l9 6 9-6"/></svg></span>CORREO</button>
     <button id="bAgenda" title="Agenda de hoy y mañana"><span class="aro"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="1"/><path d="M3 10h18M8 3v4M16 3v4"/></svg></span>AGENDA</button>
@@ -477,7 +476,6 @@ const ETIQ = { espera:'EN ESPERA', escuchando:'ESCUCHANDO', pensando:'PROCESANDO
 function estado(e){
   S.estado = e; $('#estadoC').textContent = ETIQ[e]; $('#modoTxt').textContent = ETIQ[e];
   document.documentElement.style.setProperty('--spin', e==='pensando'?4:e==='hablando'?2:e==='escuchando'?1.6:1);
-  $('#bHablar').classList.toggle('on', e==='escuchando');
   $('#reactor').classList.toggle('hablando', e==='hablando');
 }
 const fmtB = n => n>1e12?(n/1e12).toFixed(1)+' TB':(n/1e9).toFixed(1)+' GB';
@@ -843,7 +841,6 @@ async function grabarInicio(){
 function grabarFin(){ if (grabador && grabador.state==='recording') grabador.stop(); }
 
 // ---------- controles ----------
-$('#bHablar').onclick = () => (S.estado==='escuchando' ? (S.escucha==='elevenlabs' ? grabarFin() : rec && rec.stop()) : escucharUnaVez());
 $('#bCallar').onclick = callar;
 $('#bNuevo').onclick = () => { S.sesion=''; marcarSesion(); $('#log').innerHTML=''; log('sis','Nueva conversación.'); };
 $('#bCorreo').onclick = () => preguntar('Revisa mi correo y dame un resumen hablado de los mensajes importantes sin leer de hoy. No respondas ni borres nada.');
@@ -1011,7 +1008,7 @@ async function arrancar(){
   iniciar();
 }
 arrancar();
-log('sis', 'Sistemas en línea. Pulsa HABLAR, mantén ESPACIO o escribe abajo.');
+log('sis', 'Sistemas en línea. Mantén ESPACIO o escribe abajo.');
 </script>
 </body>
 </html>
