@@ -573,7 +573,7 @@ $('#sesiones').addEventListener('click', e=>{
 $('#recargar').onclick = e=>{ e.preventDefault(); cargarSesiones(); };
 $('#verCon').onclick = async e=>{
   e.preventDefault(); $('#conectores').textContent = 'Revisando…';
-  try{ const { lineas } = await api('/api/conectores');
+  try{ const { lineas } = await api('/api/conectores'); cargarEstado();
     $('#conectores').innerHTML = lineas.length ? lineas.map(l=>`<div>${l.replace(/</g,'&lt;').replace(/✓|Connected/,'<span style="color:var(--ok)">$&</span>').replace(/✗|Failed|Needs authentication/,'<span style="color:var(--bad)">$&</span>')}</div>`).join('') : 'Claude Code no tiene conectores configurados.';
   }catch(err){ $('#conectores').textContent = 'Error: '+err.message; }
 };

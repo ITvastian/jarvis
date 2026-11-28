@@ -55,12 +55,17 @@ const CONFIRMAR = (E.JARVIS_CONFIRMAR || 'Bash,PowerShell,Write,Edit,MultiEdit,N
   .split(',').map(s => s.trim()).filter(Boolean);
 // Conectores de tu cuenta de Claude que JARVIS puede usar (nombres como en el panel, sin "claude.ai"):
 // p. ej. JARVIS_CONECTORES=Gmail,Google Calendar  →  mcp__claude_ai_Gmail, mcp__claude_ai_Google_Calendar
-const CONECTORES = (E.JARVIS_CONECTORES || 'Gmail,Google Calendar').split(',').map(s => s.trim().replace(/^claude\.ai\s+/i, '')).filter(Boolean)
-  .map(n => 'mcp__claude_ai_' + n.replace(/[^A-Za-z0-9_-]/g, '_'));
+// JARVIS_CONECTORES=todos (por defecto) → todos los conectores de tu cuenta de Claude que estén conectados.
+// O una lista: JARVIS_CONECTORES=Gmail,Google Calendar,Google Drive
+const prefijoConector = n => 'mcp__claude_ai_' + n.trim().replace(/^claude\.ai\s+/i, '').replace(/[^A-Za-z0-9_-]/g, '_');
+const CONECTORES_CFG = (E.JARVIS_CONECTORES || 'todos').trim();
+const CONECTORES_AUTO = /^(todos|auto|\*)$/i.test(CONECTORES_CFG);
+let CONECTORES = CONECTORES_AUTO ? [] : CONECTORES_CFG.split(',').map(s => s.trim()).filter(Boolean).map(prefijoConector);
+let CONECTORES_NOMBRES = CONECTORES_AUTO ? [] : CONECTORES_CFG.split(',').map(s => s.trim()).filter(Boolean);
 // Funciones de conectores que cambian algo: siempre piden autorización en pantalla
 // Regla segura: en cualquier conector, todo lo que NO sea leer/buscar/listar pide autorización
 // (enviar, responder, reenviar, borrar, mover, etiquetar, marcar como spam, crear eventos…).
-const PATRON_ESCRITURA = 'mcp__[A-Za-z0-9_-]+?__(?!(?:get|list|search|read|find|fetch|query|describe|count|check)(?:_|$))[A-Za-z0-9_]+';
+const PATRON_ESCRITURA = 'mcp__[A-Za-z0-9_-]+?__(?!(?:get|list|search|read|find|fetch|query|describe|count|check|download|suggest)(?:_|$))[A-Za-z0-9_]+';
 const CORREO = {
   usuario: (E.CORREO_USUARIO || '').trim(), clave: (E.CORREO_CLAVE_APP || '').replace(/\s+/g, ''),
   host: E.CORREO_SMTP || 'smtp.gmail.com', puerto: parseInt(E.CORREO_PUERTO || '465', 10),
@@ -241,6 +246,19 @@ function listarSesiones() {
   return top;
 }
 
+// Lee de "claude mcp list" los conectores de tu cuenta de Claude (líneas "claude.ai Nombre: …")
+async function detectarConectores() {
+  const r = await correr(CLAUDE_BIN, ['mcp', 'list'], { tiempo: 45000, cwd: CARPETA });
+  const lineas = (r.out || r.err).split('\n').map(x => x.trim()).filter(l => l && !/^checking/i.test(l));
+  if (CONECTORES_AUTO) {
+    const nombres = lineas.map(l => (/^claude\.ai\s+(.+?):\s/.exec(l) || [])[1]).filter(Boolean);
+    const nuevos = nombres.map(prefijoConector);
+    if (nuevos.join() !== CONECTORES.join()) { CONECTORES = nuevos; CONECTORES_NOMBRES = nombres; cerrarVivo(); } // el proceso abierto se rehace con los permisos nuevos
+  }
+  return lineas;
+}
+let conectoresListos = Promise.resolve();
+
 // Modelo para JARVIS (vacío = el que use tu Claude Code). "sonnet" o "haiku" responden más rápido que "opus".
 const MODELO = (E.JARVIS_MODELO || '').trim();
 // Argumentos comunes a las dos formas de llamar a Claude Code
@@ -264,6 +282,7 @@ function argsClaude(sesionId) {
 }
 
 async function preguntarAClaude(texto, sesionId) {
+  await conectoresListos;
   const base = argsClaude(sesionId);
   const args = ['-p', '--output-format', 'json', ...base.args], cwd = base.cwd;
   // El texto va por stdin, nunca como argumento de la línea de comandos.
@@ -337,7 +356,8 @@ function programarCierreVivo(v) {
   clearTimeout(v.inactivo);
   v.inactivo = setTimeout(() => { if (vivo === v && !v.turno) cerrarVivo(); }, MINUTOS_VIVO * 60e3);
 }
-function preguntarEnVivo(texto, sesionId, alTexto) {
+async function preguntarEnVivo(texto, sesionId, alTexto) {
+  await conectoresListos;
   return new Promise((ok, mal) => {
     // Se reutiliza el proceso abierto si es de esta misma conversación; si no, se abre uno para ella
     const reutilizar = vivo && !vivo.turno && sesionId && vivo.sesionId === sesionId;
@@ -558,9 +578,8 @@ const servidor = http.createServer(async (req, res) => {
     }
     if (req.method === 'GET' && url.pathname === '/api/sesiones') return json(res, 200, { sesiones: listarSesiones() });
     if (req.method === 'GET' && url.pathname === '/api/conectores') {
-      const r = await correr(CLAUDE_BIN, ['mcp', 'list'], { tiempo: 45000, cwd: CARPETA });
-      const lineas = (r.out || r.err).split('\n').map(s => s.trim()).filter(l => l && !/^checking/i.test(l));
-      return json(res, 200, { lineas });
+      const lineas = await (conectoresListos = detectarConectores().catch(() => []));
+      return json(res, 200, { lineas, permitidos: ACCIONES ? CONECTORES_NOMBRES : [] });
     }
     if (req.method === 'POST' && url.pathname === '/api/preguntar-vivo') {
       const { texto, sesionId, nueva } = JSON.parse((await leerCuerpo(req, 200000)).toString('utf8') || '{}');
@@ -615,8 +634,12 @@ servidor.listen(PUERTO, '127.0.0.1', async () => {
   console.log(`  Claude Code: ${v ? `${v}  (${CLAUDE_BIN})` : 'NO encontrado. Instálalo (ver LEEME) o pon su ruta completa en CLAUDE_BIN dentro de .env'}`);
   console.log(`  Herramientas permitidas sin preguntar: ${HERRAMIENTAS.join(', ') || '(ninguna)'}`);
   console.log(`  Acciones: ${ACCIONES ? 'activas, cada una pide AUTORIZAR en pantalla' : 'desactivadas (JARVIS_ACCIONES=si para activarlas)'}`);
-  if (ACCIONES && CONECTORES.length) console.log(`  Conectores: ${CONECTORES.join(', ')}`);
-  if (!ACCIONES && CONECTORES.length) console.log('  Conectores: IGNORADOS (necesitan JARVIS_ACCIONES=si)');
+  if (!ACCIONES) console.log('  Conectores: desactivados (necesitan JARVIS_ACCIONES=si)');
+  else {
+    conectoresListos = detectarConectores().catch(() => []);
+    await conectoresListos;
+    console.log(`  Conectores${CONECTORES_AUTO ? ' (todos los de tu cuenta)' : ''}: ${CONECTORES_NOMBRES.join(', ') || 'ninguno encontrado'}`);
+  }
   if (ACCIONES) console.log(`  Envío de correo: ${CORREO_LISTO ? 'desde ' + CORREO.usuario : 'SIN CONFIGURAR (CORREO_USUARIO y CORREO_CLAVE_APP en .env)'}`);
   console.log(`  Modelo: ${MODELO || 'el predeterminado de tu Claude Code'} · Claude Code queda abierto entre preguntas (${MINUTOS_VIVO} min)`);
   console.log(`  Contraseña: ${LOGIN_ACTIVO ? 'activa' : 'SIN CONFIGURAR (pon JARVIS_CLAVE en .env)'}`);
