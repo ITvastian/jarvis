@@ -695,7 +695,8 @@ async function decir(texto){
 }
 $('#bStop').addEventListener('click', callar);
 function callar(){ salida.pause(); if ('speechSynthesis' in window){ S.callado = true; speechSynthesis.cancel(); } }
-function volverAEsperar(){ estado('espera'); if (S.atento){ seguirCharla(); iniciarAtento(); } }
+// Tras responder vuelve directo a esperar "Jarvis": ya no queda escuchando sin el nombre
+function volverAEsperar(){ estado('espera'); if (S.atento) iniciarAtento(); }
 
 // ---------- preguntar a Claude Code ----------
 async function preguntar(texto){
