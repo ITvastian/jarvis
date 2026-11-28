@@ -249,6 +249,7 @@
   <div class="panel" style="max-width:520px;padding:26px 28px;text-align:center">
     <h3 style="justify-content:center;font-size:12px">ENLACE CON TU PC</h3>
     <p id="offMsg" style="font-size:14px;line-height:1.6;color:#fff;margin:12px 0 18px"></p>
+    <button class="btn" id="enlazar" style="padding:10px 18px;display:none;background:rgba(25,181,255,.18);color:#fff">ENLAZAR CON MI PC</button>
     <button class="btn" id="reconectar" style="padding:10px 18px">REINTENTAR</button>
   </div>
 </div>
@@ -591,8 +592,9 @@ function desconectado(motivo){
   const o = $('#offline'); if (o.style.display === 'flex' && o.dataset.m === motivo) return;
   o.dataset.m = motivo; o.style.display = 'flex';
   $('#offMsg').innerHTML = motivo === 'llave'
-    ? 'Esta página todavía no está enlazada con tu PC.<br>Cierra esta pestaña y abre JARVIS con <b>iniciar-windows.bat</b>: se abrirá sola con el enlace correcto.'
+    ? 'Esta página todavía no está enlazada con tu PC.<br>JARVIS está encendido: pulsa <b>ENLAZAR CON MI PC</b>.'
     : `No encuentro a JARVIS encendido en tu PC${LOCAL ? '' : ' (' + BASE + ')'}.<br>Abre <b>iniciar-windows.bat</b> (o iniciar-mac.command) y deja esa ventana abierta.<br><small>Si Chrome pregunta si esta página puede acceder a dispositivos de tu red local, pulsa <b>Permitir</b>.</small>`;
+  $('#enlazar').style.display = motivo === 'llave' ? 'inline-block' : 'none';
   clearInterval(reintento); reintento = setInterval(intentarConectar, 4000);
 }
 async function intentarConectar(){
@@ -602,6 +604,9 @@ async function intentarConectar(){
   }catch{}
 }
 $('#reconectar').onclick = intentarConectar;
+$('#enlazar').onclick = () => { location.href = BASE + '/enlazar'; };
+// Al volver de /enlazar la llave llega en el #: si la página ya estaba abierta, se aplica sin recargar
+window.addEventListener('hashchange', () => { if (/jarvis=/.test(location.hash)) location.reload(); });
 function iniciar(){ cargarEstado(); cargarSistema(); cargarSesiones(); }
 iniciar();
 log('sis', 'Sistemas en línea. Pulsa HABLAR, mantén ESPACIO o escribe abajo.');

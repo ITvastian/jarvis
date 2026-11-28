@@ -252,6 +252,13 @@ const servidor = http.createServer(async (req, res) => {
     // Solo peticiones hechas a localhost y desde esta misma página (evita que otra web use tu JARVIS).
     if (!HOSTS.has(req.headers.host || '')) { res.writeHead(403); return res.end('Host no permitido'); }
     const url = new URL(req.url, `http://${req.headers.host}`);
+    // Botón "Enlazar" de la página de GitHub: el navegador viene aquí y se le devuelve a TU página con la llave.
+    // La llave solo viaja dentro de una redirección hacia tu propia página; ninguna otra web puede leerla.
+    if (req.method === 'GET' && url.pathname === '/enlazar' && ORIGEN_PAGINA) {
+      if ((req.headers['sec-fetch-mode'] || 'navigate') !== 'navigate') { res.writeHead(403); return res.end(); }
+      res.writeHead(302, { Location: `${PAGINA}#jarvis=${PUERTO},${TOKEN}`, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
+      return res.end();
+    }
     if (url.pathname.startsWith('/api/')) {
       const origen = req.headers.origin || '';
       if (ORIGEN_PAGINA && origen === ORIGEN_PAGINA) {
