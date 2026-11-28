@@ -148,7 +148,20 @@
   .lg-term div{display:flex;gap:6px;white-space:nowrap}
   .lg-term .pts{flex:1;overflow:hidden;color:rgba(95,168,196,.22)}
   .lg-term .ok{color:#5fd8a8} .lg-term .pend{color:#c9a14a} .lg-term .mal{color:#d4485c}
-  .lg-gbtn{min-height:44px;display:flex;justify-content:center;filter:drop-shadow(0 0 14px rgba(95,168,196,.12))}
+  .lg-form{width:100%;display:flex;gap:8px}
+  .lg-campo{flex:1;position:relative}
+  .lg-campo input{width:100%;background:rgba(0,0,0,.65);border:1px solid rgba(95,168,196,.22);color:#e6f6fb;font-family:var(--mono);
+    font-size:15px;letter-spacing:.18em;padding:12px 40px 12px 14px;outline:none;transition:border-color .3s,box-shadow .3s}
+  .lg-campo input::placeholder{color:rgba(159,201,216,.3);letter-spacing:.12em;font-size:12px}
+  .lg-campo input:focus{border-color:rgba(95,168,196,.7);box-shadow:0 0 16px rgba(25,181,255,.15),inset 0 0 12px rgba(95,168,196,.06)}
+  .lg-ojo{position:absolute;right:8px;top:50%;transform:translateY(-50%);background:none;border:0;cursor:pointer;color:rgba(159,201,216,.45);padding:4px}
+  .lg-ojo:hover{color:#9fc9d8}
+  .lg-entrar{background:rgba(95,168,196,.1);border:1px solid rgba(95,168,196,.45);color:#cfeaf3;font-family:var(--disp);font-size:10px;
+    letter-spacing:.22em;padding:0 18px;cursor:pointer;transition:all .25s}
+  .lg-entrar:hover{background:rgba(95,168,196,.22);color:#fff;box-shadow:0 0 16px rgba(25,181,255,.25)}
+  .lg-entrar:disabled{opacity:.4;cursor:wait}
+  #login.denegado .lg-campo input{border-color:#b3263a;animation:sacudir .35s}
+  @keyframes sacudir{25%{transform:translateX(-6px)}50%{transform:translateX(5px)}75%{transform:translateX(-3px)}}
   .lg-alt{margin-top:10px;background:transparent;border:1px solid rgba(95,168,196,.3);color:#9fc9d8;font-family:var(--disp);
     font-size:9px;letter-spacing:.2em;padding:10px 16px;cursor:pointer}
   .lg-alt:hover{border-color:#5fa8c4;color:#fff}
@@ -322,12 +335,19 @@
     <h1 class="lg-titulo" id="lgTitulo">J.A.R.V.I.S.</h1>
     <div class="lg-sub">PROTOCOLO DE IDENTIFICACIÓN</div>
     <div class="lg-term" id="lgTerm"></div>
-    <div id="gBtn" class="lg-gbtn"></div>
+    <form class="lg-form" id="lgForm" autocomplete="on">
+      <input type="text" name="username" value="jarvis" autocomplete="username" hidden>
+      <div class="lg-campo">
+        <input type="password" id="lgClave" placeholder="CÓDIGO DE ACCESO" autocomplete="current-password" spellcheck="false">
+        <button type="button" class="lg-ojo" id="lgOjo" title="Mostrar u ocultar"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button>
+      </div>
+      <button class="lg-entrar" id="lgEntrar" type="submit">ACCEDER</button>
+    </form>
     <button id="lgSinLogin" class="lg-alt" style="display:none">ENTRAR SIN LOGIN</button>
     <div class="lg-estado" id="lgEstado"></div>
-    <div class="lg-pie">Google solo comparte tu nombre, correo y foto.<br>Sin acceso a Gmail, Calendar ni Drive.</div>
+    <div class="lg-pie">La contraseña se comprueba en tu PC. Se define en el archivo .env (JARVIS_CLAVE).</div>
   </div>
-  <div class="lg-bienvenida"><img id="lgFoto" alt="" referrerpolicy="no-referrer"><div>IDENTIDAD CONFIRMADA</div><b id="lgNombre"></b></div>
+  <div class="lg-bienvenida"><div>IDENTIDAD CONFIRMADA</div><b id="lgNombre">BIENVENIDO</b></div>
 </div>
 <div id="offline" style="display:none;position:fixed;inset:0;z-index:20;background:rgba(1,8,20,.88);backdrop-filter:blur(3px);align-items:center;justify-content:center">
   <div class="panel" style="max-width:520px;padding:26px 28px;text-align:center">
@@ -398,7 +418,7 @@ let BASE = '', LLAVE = '';
     BASE = `http://localhost:${e.p || 7777}`; LLAVE = e.t || '';
   }
 })();
-// Sesión de Google (firmada por tu PC)
+// Sesión (firmada por tu PC tras la contraseña)
 let SES = null;
 try{ SES = JSON.parse(localStorage.getItem('jarvis-sesion') || 'null'); if (SES && SES.expira < Date.now()) SES = null; }catch{}
 function cab(extra){
@@ -732,7 +752,7 @@ window.addEventListener('hashchange', () => { if (/jarvis=/.test(location.hash))
 let iniciado = false;
 function iniciar(){
   cargarEstado(); cargarSistema(); cargarSesiones();
-  $('#usuarioTxt').textContent = SES ? (SES.nombre || SES.email).toUpperCase().slice(0, 16) : (S.ping && S.ping.login ? '—' : 'SIN LOGIN');
+  $('#usuarioTxt').textContent = SES ? 'VERIFICADO' : (S.ping && S.ping.login ? '—' : 'SIN CLAVE');
   if (!iniciado){ iniciado = true; setInterval(cargarSistema, 3000); }
 }
 
@@ -749,14 +769,6 @@ function lgLinea(texto, est, clase){
   $('#lgTerm').appendChild(d); return d;
 }
 function lgEstado(t, info){ const e = $('#lgEstado'); e.textContent = t || ''; e.classList.toggle('info', !!info); }
-function cargarGIS(){
-  return new Promise((ok, mal) => {
-    if (window.google && google.accounts && google.accounts.id) return ok();
-    const s = document.createElement('script'); s.src = 'https://accounts.google.com/gsi/client'; s.async = true;
-    s.onload = ok; s.onerror = () => mal(new Error('No se pudo cargar el login de Google. Revisa tu conexión.'));
-    document.head.appendChild(s);
-  });
-}
 async function mostrarLogin(){
   const L = $('#login'); L.className = 'visible';
   $('#lgTerm').innerHTML = ''; lgEstado('');
@@ -765,48 +777,43 @@ async function mostrarLogin(){
   $('#lgNodo').textContent = 'NODO // ' + (LOCAL ? 'LOCAL' : 'REMOTO');
   lgLinea('enlace con tu PC', 'OK', 'ok');
   if (!p.login){
-    lgLinea('login con Google', 'SIN CONFIGURAR', 'pend');
-    lgEstado('Falta GOOGLE_CLIENT_ID en el archivo .env de tu PC.', true);
-    $('#gBtn').innerHTML = ''; $('#lgSinLogin').style.display = 'inline-block';
+    lgLinea('código de acceso', 'SIN CONFIGURAR', 'pend');
+    lgEstado('Define una contraseña con JARVIS_CLAVE en el archivo .env de tu PC.', true);
+    $('#lgForm').style.display = 'none'; $('#lgSinLogin').style.display = 'inline-block';
     return;
   }
-  $('#lgSinLogin').style.display = 'none';
-  S.lgLineaId = lgLinea('identidad', 'PENDIENTE', 'pend');
-  if (!p.correosConfigurados) lgEstado('Aviso: todavía no autorizaste ningún correo en JARVIS_CORREOS (.env).', true);
-  try{
-    await cargarGIS();
-    google.accounts.id.initialize({ client_id: p.clientId, callback: alRecibirCredencial, auto_select: true,
-      cancel_on_tap_outside: false, use_fedcm_for_prompt: true, itp_support: true });
-    $('#gBtn').innerHTML = '';
-    google.accounts.id.renderButton($('#gBtn'), { theme:'filled_black', size:'large', shape:'pill', text:'signin_with', locale:'es', width: 280 });
-    google.accounts.id.prompt();
-  }catch(e){ lgEstado(e.message); }
+  $('#lgForm').style.display = ''; $('#lgSinLogin').style.display = 'none';
+  S.lgLineaId = lgLinea('código de acceso', 'PENDIENTE', 'pend');
+  $('#lgClave').value = ''; setTimeout(() => $('#lgClave').focus(), 300);
 }
-async function alRecibirCredencial(resp){
-  const L = $('#login'); L.classList.remove('denegado'); L.classList.add('escaneando');
-  lgEstado('Verificando identidad en tu PC…', true);
+$('#lgOjo').onclick = () => { const i = $('#lgClave'); i.type = i.type === 'password' ? 'text' : 'password'; i.focus(); };
+$('#lgForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const clave = $('#lgClave').value; if (!clave) return $('#lgClave').focus();
+  const L = $('#login'); L.classList.remove('denegado'); void L.offsetWidth; L.classList.add('escaneando');
+  $('#lgEntrar').disabled = true; lgEstado('Verificando…', true);
   try{
-    const r = await fetch(BASE + '/api/login', { method:'POST', headers:cab({'Content-Type':'application/json'}), body: JSON.stringify({ credential: resp.credential }) });
+    const r = await fetch(BASE + '/api/login', { method:'POST', headers:cab({'Content-Type':'application/json'}), body: JSON.stringify({ clave }) });
     const d = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(d.error || ('Error ' + r.status));
     SES = d; try{ localStorage.setItem('jarvis-sesion', JSON.stringify(d)); }catch{}
-    if (S.lgLineaId) S.lgLineaId.lastChild.textContent = 'CONFIRMADA', S.lgLineaId.lastChild.className = 'ok';
-    $('#lgNombre').textContent = (d.nombre || d.email).toUpperCase();
-    const foto = $('#lgFoto'); if (d.foto){ foto.src = d.foto; foto.style.display = ''; } else foto.style.display = 'none';
+    S.lgLineaId.lastChild.textContent = 'ACEPTADO'; S.lgLineaId.lastChild.className = 'ok';
+    $('#lgNombre').textContent = 'BIENVENIDO';
     L.classList.remove('escaneando'); L.classList.add('confirmado'); lgEstado('');
     iniciar();
-    setTimeout(() => { L.classList.add('saliendo'); setTimeout(() => { L.className = ''; }, 1000); }, 1700);
-    setTimeout(() => decir(`Bienvenido, ${d.nombre || ''}. Sistemas en línea.`), 600);
-  }catch(e){
+    setTimeout(() => { L.classList.add('saliendo'); setTimeout(() => { L.className = ''; }, 1000); }, 1500);
+    // Se habla aquí, tras el clic: el navegador permite la voz porque hubo un gesto del usuario
+    setTimeout(() => decir('Bienvenido. Sistemas en línea.'), 500);
+  }catch(err){
     L.classList.remove('escaneando'); L.classList.add('denegado');
-    if (S.lgLineaId) S.lgLineaId.lastChild.textContent = 'DENEGADA', S.lgLineaId.lastChild.className = 'mal';
-    lgEstado(e.message.includes('Failed to fetch') ? 'JARVIS está apagado en tu PC.' : e.message);
-  }
-}
+    S.lgLineaId.lastChild.textContent = 'DENEGADO'; S.lgLineaId.lastChild.className = 'mal';
+    lgEstado(/Failed to fetch/.test(err.message) ? 'JARVIS está apagado en tu PC.' : err.message);
+    $('#lgClave').select();
+  }finally{ $('#lgEntrar').disabled = false; }
+});
 function cerrarSesion(manual){
   SES = null; try{ localStorage.removeItem('jarvis-sesion'); }catch{}
   try{ callar(); pararReconocimiento(); S.atento = false; $('#bAtento').classList.remove('on'); }catch{}
-  if (manual && window.google && google.accounts && google.accounts.id) google.accounts.id.disableAutoSelect();
   if ($('#login').classList.contains('visible')) return;
   $('#log').innerHTML = ''; S.sesion = '';
   mostrarLogin();

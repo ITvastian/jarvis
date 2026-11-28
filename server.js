@@ -71,54 +71,33 @@ const TOKEN = (() => {
   try { fs.writeFileSync(ARCHIVO_TOKEN, t, { mode: 0o600 }); } catch {}
   return t;
 })();
-// ---------- Login con Google (solo nombre, correo y foto) ----------
-const GOOGLE_CLIENT_ID = (E.GOOGLE_CLIENT_ID || '').trim();
-const CORREOS = (E.JARVIS_CORREOS || '').toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
-const LOGIN_ACTIVO = !!GOOGLE_CLIENT_ID;
+// ---------- Contraseña (definida en .env como JARVIS_CLAVE) ----------
+const CLAVE = (E.JARVIS_CLAVE || '').trim();
+const LOGIN_ACTIVO = !!CLAVE;
 const SESION_HORAS = parseFloat(E.JARVIS_SESION_HORAS || '72');
 const cripto = require('crypto');
-let clavesCache = { claves: [], vence: 0 };
-async function clavesGoogle(forzar) {
-  if (!forzar && Date.now() < clavesCache.vence) return clavesCache.claves;
-  const r = await fetch('https://www.googleapis.com/oauth2/v3/certs');
-  if (!r.ok) throw new Error('No pude contactar a Google para verificar el login.');
-  const j = await r.json();
-  const m = /max-age=(\d+)/.exec(r.headers.get('cache-control') || '');
-  clavesCache = { claves: j.keys || [], vence: Date.now() + (m ? +m[1] * 1000 : 3600e3) };
-  return clavesCache.claves;
+// Se compara el hash de ambas para que el tiempo de respuesta no revele nada
+const hashClave = t => cripto.createHash('sha256').update(String(t)).digest();
+function claveCorrecta(intento) { return LOGIN_ACTIVO && cripto.timingSafeEqual(hashClave(intento), hashClave(CLAVE)); }
+// Freno a la fuerza bruta: tras 5 fallos seguidos, espera creciente (30 s, 60 s, 120 s… hasta 15 min)
+const freno = { fallos: 0, hasta: 0 };
+function frenoActivo() { return Date.now() < freno.hasta ? Math.ceil((freno.hasta - Date.now()) / 1000) : 0; }
+function registrarFallo() {
+  freno.fallos++;
+  if (freno.fallos >= 5) freno.hasta = Date.now() + Math.min(900, 30 * 2 ** (freno.fallos - 5)) * 1000;
 }
-async function verificarGoogle(credencial) {
-  const partes = String(credencial || '').split('.');
-  if (partes.length !== 3) throw new Error('Credencial de Google inválida.');
-  const [h, p, s] = partes;
-  const cab = JSON.parse(Buffer.from(h, 'base64url').toString('utf8'));
-  const dat = JSON.parse(Buffer.from(p, 'base64url').toString('utf8'));
-  if (cab.alg !== 'RS256') throw new Error('Firma de Google no reconocida.');
-  let jwk = (await clavesGoogle()).find(k => k.kid === cab.kid);
-  if (!jwk) jwk = (await clavesGoogle(true)).find(k => k.kid === cab.kid);
-  if (!jwk) throw new Error('Firma de Google no reconocida.');
-  const ok = cripto.verify('RSA-SHA256', Buffer.from(`${h}.${p}`), cripto.createPublicKey({ key: jwk, format: 'jwk' }), Buffer.from(s, 'base64url'));
-  if (!ok) throw new Error('La firma de Google no es válida.');
-  if (!['accounts.google.com', 'https://accounts.google.com'].includes(dat.iss)) throw new Error('Emisor inválido.');
-  if (dat.aud !== GOOGLE_CLIENT_ID) throw new Error('Esta credencial es de otra aplicación.');
-  if (!dat.exp || dat.exp * 1000 < Date.now() - 60e3) throw new Error('La credencial de Google venció; vuelve a intentar.');
-  if (!dat.email || dat.email_verified === false) throw new Error('Tu cuenta de Google no tiene un correo verificado.');
-  if (!CORREOS.length) throw new Error(`Falta autorizar tu correo: agrega JARVIS_CORREOS=${dat.email} en el archivo .env y reinicia JARVIS.`);
-  if (!CORREOS.includes(dat.email.toLowerCase())) throw new Error(`Acceso denegado para ${dat.email}.`);
-  return dat;
-}
-// Sesión firmada (sobrevive a reinicios; se invalida si cambias la llave de enlace)
-function firmarSesion(email, exp) {
-  const cuerpo = Buffer.from(JSON.stringify({ e: email, x: exp })).toString('base64url');
-  return `${cuerpo}.${cripto.createHmac('sha256', TOKEN + '|sesion').update(cuerpo).digest('base64url')}`;
+// Sesión firmada: sobrevive a reinicios y se invalida sola si cambias la contraseña o la llave de enlace
+const claveSesion = () => TOKEN + '|sesion|' + hashClave(CLAVE).toString('hex');
+function firmarSesion(exp) {
+  const cuerpo = Buffer.from(JSON.stringify({ x: exp })).toString('base64url');
+  return `${cuerpo}.${cripto.createHmac('sha256', claveSesion()).update(cuerpo).digest('base64url')}`;
 }
 function sesionValida(s) {
   const [cuerpo, firma] = String(s || '').split('.');
   if (!cuerpo || !firma) return false;
-  const esperada = cripto.createHmac('sha256', TOKEN + '|sesion').update(cuerpo).digest('base64url');
+  const esperada = cripto.createHmac('sha256', claveSesion()).update(cuerpo).digest('base64url');
   if (firma.length !== esperada.length || !cripto.timingSafeEqual(Buffer.from(firma), Buffer.from(esperada))) return false;
-  try { const d = JSON.parse(Buffer.from(cuerpo, 'base64url').toString('utf8')); return d.x > Date.now() && CORREOS.includes(String(d.e).toLowerCase()); }
-  catch { return false; }
+  try { return JSON.parse(Buffer.from(cuerpo, 'base64url').toString('utf8')).x > Date.now(); } catch { return false; }
 }
 
 function tokenValido(t) {
@@ -338,17 +317,22 @@ const servidor = http.createServer(async (req, res) => {
           return json(res, 403, { error: 'Origen no permitido' });
       }
 
-      // ---- Login con Google ----
+      // ---- Contraseña ----
       if (req.method === 'GET' && url.pathname === '/api/ping')
-        return json(res, 200, { nombre: NOMBRE, login: LOGIN_ACTIVO, clientId: GOOGLE_CLIENT_ID, correosConfigurados: CORREOS.length > 0 });
+        return json(res, 200, { nombre: NOMBRE, login: LOGIN_ACTIVO });
       if (req.method === 'POST' && url.pathname === '/api/login') {
-        if (!LOGIN_ACTIVO) return json(res, 400, { error: 'El login con Google no está configurado (GOOGLE_CLIENT_ID en .env).' });
-        const { credential } = JSON.parse((await leerCuerpo(req, 20000)).toString('utf8') || '{}');
-        try {
-          const p = await verificarGoogle(credential);
-          const exp = Date.now() + SESION_HORAS * 3600e3;
-          return json(res, 200, { sesion: firmarSesion(p.email, exp), expira: exp, email: p.email, nombre: p.given_name || p.name || p.email, foto: p.picture || '' });
-        } catch (e) { return json(res, 403, { error: e.message }); }
+        if (!LOGIN_ACTIVO) return json(res, 400, { error: 'No hay contraseña configurada (JARVIS_CLAVE en .env).' });
+        const espera = frenoActivo();
+        if (espera) return json(res, 429, { error: `Demasiados intentos. Espera ${espera} segundos.` });
+        const { clave } = JSON.parse((await leerCuerpo(req, 5000)).toString('utf8') || '{}');
+        if (!claveCorrecta(clave || '')) {
+          registrarFallo();
+          await new Promise(r => setTimeout(r, 600)); // cada intento fallido cuesta tiempo
+          return json(res, 403, { error: 'Contraseña incorrecta.' });
+        }
+        freno.fallos = 0; freno.hasta = 0;
+        const exp = Date.now() + SESION_HORAS * 3600e3;
+        return json(res, 200, { sesion: firmarSesion(exp), expira: exp });
       }
       if (LOGIN_ACTIVO && !sesionValida(req.headers['x-jarvis-sesion']))
         return json(res, 401, { error: 'sesion', detalle: 'Inicia sesión con tu cuenta de Google.' });
@@ -410,7 +394,7 @@ servidor.listen(PUERTO, '127.0.0.1', async () => {
   const v = await revisarClaude();
   console.log(`  Claude Code: ${v ? `${v}  (${CLAUDE_BIN})` : 'NO encontrado. Instálalo (ver LEEME) o pon su ruta completa en CLAUDE_BIN dentro de .env'}`);
   console.log(`  Herramientas permitidas sin preguntar: ${HERRAMIENTAS.join(', ') || '(ninguna)'}`);
-  console.log(`  Login con Google: ${!LOGIN_ACTIVO ? 'desactivado (falta GOOGLE_CLIENT_ID en .env)' : CORREOS.length ? 'activo para ' + CORREOS.join(', ') : 'activo, pero FALTA JARVIS_CORREOS en .env'}`);
+  console.log(`  Contraseña: ${LOGIN_ACTIVO ? 'activa' : 'SIN CONFIGURAR (pon JARVIS_CLAVE en .env)'}`);
   // Enlace para la página de GitHub Pages (sin "&": así lo abre bien también Windows)
   const enlace = ORIGEN_PAGINA ? `${PAGINA}#jarvis=${PUERTO},${TOKEN}` : '';
   if (enlace) console.log(`  Página en GitHub: ${PAGINA}\n  (se abre con tu llave de enlace; no compartas ese enlace completo)`);
