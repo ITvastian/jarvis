@@ -272,6 +272,28 @@
   #azSi{border:1px solid var(--c);color:#fff;background:rgba(25,181,255,.14)} #azSi:hover{background:rgba(25,181,255,.3);box-shadow:0 0 18px rgba(25,181,255,.4)}
   .az-botones button:disabled{opacity:.4;cursor:wait}
 
+
+  /* ---- VISTA CELULAR (solo en el celular conectado por el túnel, ver MOVIL en el script) ---- */
+  #bMic{display:none}
+  body.movil .app{display:flex;flex-direction:column;height:100dvh;padding:10px 12px calc(12px + env(safe-area-inset-bottom));gap:10px}
+  body.movil .app > :not(.centro){display:none}
+  body.movil .centro{flex:1;display:flex;flex-direction:column;min-height:0;gap:10px}
+  body.movil .reactor-wrap{flex:0 0 auto;height:min(94vw,58dvh);padding-top:34px}
+  body.movil .reactor{width:100%;height:100%}
+  body.movil .titulo{top:0;font-size:20px}
+  body.movil .ala{display:none}
+  body.movil #relojC{display:none}
+  body.movil #bMic{display:inline;cursor:pointer;-webkit-tap-highlight-color:transparent}
+  body.movil #reactor.hablando #bMic,body.movil #reactor.pensando #bMic{display:none}
+  body.movil #estadoC{transform:translateY(22px)}
+  body.movil #reactor.escuchando .mic-ico{animation:micLatido 1s ease-in-out infinite}
+  @keyframes micLatido{50%{opacity:.45}}
+  body.movil .consola{flex:1;min-height:0;display:flex;flex-direction:column;border:none;background:none;padding:0}
+  body.movil .consola::before{display:none}
+  body.movil .consola h3,body.movil .entrada{display:none}
+  body.movil .consola .log,body.movil .consola.plegada .log{flex:1;height:auto;opacity:1;padding:4px 6px;font-size:15px;line-height:1.5;text-align:center}
+  body.movil .log .sis{display:none}
+  body.movil .log .yo{font-size:13px;opacity:.7}
   @media (max-width:1100px){.app{grid-template-columns:1fr;grid-template-rows:38px auto 1fr auto 104px;overflow:auto}.col.izq,.col.der{display:none}}
 </style>
 </head>
@@ -351,6 +373,13 @@
         </g>
         <text id="relojC" x="300" y="296" text-anchor="middle" font-family="Orbitron" font-weight="700" font-size="40" fill="#fff" class="glow">00:00</text>
         <text id="estadoC" x="300" y="332" text-anchor="middle" font-family="Orbitron" font-size="12" fill="var(--c2)" class="estado-txt">EN ESPERA</text>
+        <g id="bMic" role="button" aria-label="Hablar">
+          <circle cx="300" cy="300" r="110" fill="transparent"/>
+          <g class="mic-ico" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" style="filter:drop-shadow(0 0 8px var(--c))">
+            <rect x="286" y="246" width="28" height="48" rx="14" fill="rgba(127,227,255,.25)"/>
+            <path d="M272 284a28 28 0 0 0 56 0M300 312v14M288 326h24"/>
+          </g>
+        </g>
         <g id="bStop" role="button" aria-label="Detener voz">
           <title>Detener (ESC)</title>
           <circle cx="300" cy="300" r="96" fill="transparent"/>
@@ -528,7 +557,8 @@ try{ if (localStorage.getItem('jarvis-chat-plegado') === '1') plegarChat(true); 
 function aviso(t){ const a=$('#aviso'); a.textContent=t; a.style.display='block'; clearTimeout(a._t); a._t=setTimeout(()=>a.style.display='none',7000); }
 const ETIQ = { espera:'EN ESPERA', escuchando:'ESCUCHANDO', pensando:'PROCESANDO', hablando:'HABLANDO', atento:'ATENTO' };
 function estado(e){
-  S.estado = e; $('#estadoC').textContent = ETIQ[e]; $('#modoTxt').textContent = ETIQ[e];
+  S.estado = e; $('#estadoC').textContent = (window.MOVIL && e==='espera') ? 'TOCA Y HABLA' : ETIQ[e]; $('#modoTxt').textContent = ETIQ[e];
+  ['escuchando','pensando'].forEach(c => $('#reactor').classList.toggle(c, e===c));
   document.documentElement.style.setProperty('--spin', e==='pensando'?4:e==='hablando'?2:e==='escuchando'?1.6:1);
   $('#reactor').classList.toggle('hablando', e==='hablando');
 }
@@ -538,6 +568,10 @@ const fmtB = n => n>1e12?(n/1e12).toFixed(1)+' TB':(n/1e9).toFixed(1)+' GB';
 // usando la llave de enlace que trae el enlace que abre JARVIS al arrancar (#jarvis=puerto,llave).
 const LOCAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
 let BASE = '', LLAVE = '';
+// Vista celular: la página se abre como http://localhost en un teléfono, o sea por el túnel USB (adb reverse).
+// Solo el círculo y el texto; se habla tocando el círculo (un solo pitido por orden, sin modo atento).
+var MOVIL = (LOCAL && /Android|iPhone|iPad|Mobi/i.test(navigator.userAgent)) || /[?&]movil=1\b/.test(location.search);
+if (MOVIL){ document.body.classList.add('movil'); plegarChat(false); estado(S.estado); }
 (function(){
   const m = location.hash.match(/jarvis=(\d+),([a-f0-9]{32,})/);
   if (m){ try{ localStorage.setItem('jarvis-enlace', JSON.stringify({ p:m[1], t:m[2] })); }catch{} history.replaceState(null, '', location.pathname + location.search); }
@@ -1122,6 +1156,12 @@ function grabarFin(){ if (grabador && grabador.state==='recording') grabador.sto
 
 // ---------- controles ----------
 $('#bCallar').onclick = callar;
+$('#bMic').addEventListener('click', () => {
+  if (S.ocupado) return;
+  if (rec){ rec.stop(); return; }              // segundo toque: manda lo que ya dijiste
+  if (grabador) return grabarFin();
+  escucharUnaVez();
+});
 $('#bNuevo').onclick = () => { S.sesion=''; marcarSesion(); $('#log').innerHTML=''; log('sis','Nueva conversación.'); };
 $('#bCorreo').onclick = () => preguntar('Revisa mi correo y dame un resumen hablado de los mensajes importantes sin leer de hoy. No respondas ni borres nada.');
 $('#bAgenda').onclick = () => preguntar('¿Qué tengo en el calendario hoy y mañana? Dímelo en orden y avísame si hay choques.');
@@ -1205,7 +1245,7 @@ setInterval(() => {
 
 let iniciado = false;
 function iniciar(){
-  try{ if (localStorage.getItem('jarvis-atento') === '1' && SR && S.escucha !== 'elevenlabs' && !S.atento) setTimeout(() => activarAtento(true), 800); }catch{}
+  try{ if (!MOVIL && localStorage.getItem('jarvis-atento') === '1' && SR && S.escucha !== 'elevenlabs' && !S.atento) setTimeout(() => activarAtento(true), 800); }catch{}
   cargarEstado(); cargarSistema(); cargarSesiones();
   $('#usuarioTxt').textContent = SES ? 'VERIFICADO' : (S.ping && S.ping.login ? '—' : 'SIN CLAVE');
   if (!iniciado){ iniciado = true; setInterval(cargarSistema, 3000); setInterval(revisarPendientes, 1500); }
