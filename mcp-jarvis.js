@@ -27,9 +27,63 @@ const HERRAMIENTAS = [
       required: ['para', 'asunto', 'cuerpo'],
     },
   },
+  {
+    name: 'foto_celular',
+    description: 'Saca una foto con la cámara FRONTAL del celular del usuario (conectado por cable USB) y la guarda en la PC, ' +
+      'en Imágenes\\JARVIS-celular. Devuelve la ruta del archivo; si el usuario quiere que la mires, ábrela con Read. ' +
+      'Haz todo con UNA sola llamada a esta herramienta: no uses comandos adb sueltos para la cámara.',
+    inputSchema: { type: 'object', properties: {}, required: [] },
+  },
 ];
 
+// ---- Foto con el celular (adb por cable USB) ----
+const { execFile } = require('child_process');
+const os = require('os');
+const ADB = (() => {
+  const local = path.join(process.env.LOCALAPPDATA || '', 'Microsoft', 'WinGet', 'Packages',
+    'Google.PlatformTools_Microsoft.Winget.Source_8wekyb3d8bbwe', 'platform-tools', 'adb.exe');
+  return process.env.ADB || (fs.existsSync(local) ? local : 'adb');
+})();
+const adb = (...a) => new Promise((ok, mal) => execFile(ADB, a, { timeout: 20000, maxBuffer: 8 << 20 },
+  (e, out, err) => e ? mal(new Error((err || e.message).trim())) : ok(String(out))));
+const espera = ms => new Promise(r => setTimeout(r, ms));
+async function boton(desc) {
+  await adb('shell', 'uiautomator', 'dump', '/sdcard/jarvis-ui.xml');
+  const xml = await adb('shell', 'cat', '/sdcard/jarvis-ui.xml');
+  const m = new RegExp(`content-desc="${desc}"[^>]*bounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"`).exec(xml);
+  return m ? [(+m[1] + +m[3]) >> 1, (+m[2] + +m[4]) >> 1] : null;
+}
+const ultimaFoto = async () => (await adb('shell', 'ls -t /sdcard/DCIM/Camera 2>/dev/null | head -1')).trim();
+async function fotoCelular() {
+  const estado = await adb('get-state').catch(() => '');
+  if (!estado.includes('device')) throw new Error('El celular no está conectado por cable (o falta autorizar la depuración USB).');
+  const antes = await ultimaFoto();
+  try {
+    await adb('shell', 'input', 'keyevent', 'KEYCODE_WAKEUP');
+    await adb('shell', 'am', 'start', '-a', 'android.media.action.STILL_IMAGE_CAMERA');
+    await espera(2500);
+    const cambiar = await boton('Cambiar a cámara frontal');
+    if (cambiar) { await adb('shell', 'input', 'tap', ...cambiar.map(String)); await espera(2000); }
+    const capturar = (await boton('Capturar')) || [360, 1310];
+    await adb('shell', 'input', 'tap', ...capturar.map(String));
+    let nueva = '';
+    for (let i = 0; i < 16 && (!nueva || nueva === antes); i++) { await espera(500); nueva = await ultimaFoto(); }
+    if (!nueva || nueva === antes) throw new Error('La cámara se abrió pero no apareció ninguna foto nueva.');
+    await espera(800); // que termine de escribirse
+    const carpeta = path.join(os.homedir(), 'Pictures', 'JARVIS-celular');
+    fs.mkdirSync(carpeta, { recursive: true });
+    const destino = path.join(carpeta, nueva);
+    await adb('pull', `/sdcard/DCIM/Camera/${nueva}`, destino);
+    return `Foto sacada con la cámara frontal y guardada en ${destino}`;
+  } finally {
+    // Volver a JARVIS en el celular pase lo que pase
+    await adb('shell', 'rm', '-f', '/sdcard/jarvis-ui.xml').catch(() => {});
+    await adb('shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', `http://localhost:${PUERTO}`, 'com.android.chrome').catch(() => {});
+  }
+}
+
 async function llamar(nombre, args) {
+  if (nombre === 'foto_celular') return fotoCelular();
   if (nombre !== 'enviar_correo') throw new Error(`Herramienta desconocida: ${nombre}`);
   const r = await fetch(`http://127.0.0.1:${PUERTO}/interno/correo`, {
     method: 'POST',

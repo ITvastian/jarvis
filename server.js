@@ -53,7 +53,7 @@ const HERRAMIENTAS = (E.JARVIS_HERRAMIENTAS || 'Read,Glob,Grep,WebSearch,WebFetc
 // JARVIS_ACCIONES=si → Claude Code puede enviar correos, ejecutar comandos y escribir archivos,
 // pero cada una de esas acciones aparece en la página con AUTORIZAR / DENEGAR (hook confirmar.js).
 const ACCIONES = (E.JARVIS_ACCIONES || 'no').toLowerCase() === 'si';
-const CONFIRMAR = (E.JARVIS_CONFIRMAR || 'Bash,PowerShell,Write,Edit,MultiEdit,NotebookEdit,mcp__jarvis__enviar_correo')
+const CONFIRMAR = (E.JARVIS_CONFIRMAR || 'Bash,PowerShell,Write,Edit,MultiEdit,NotebookEdit,mcp__jarvis__enviar_correo,mcp__jarvis__foto_celular')
   .split(',').map(s => s.trim()).filter(Boolean);
 // Conectores de tu cuenta de Claude que JARVIS puede usar (nombres como en el panel, sin "claude.ai"):
 // p. ej. JARVIS_CONECTORES=Gmail,Google Calendar  →  mcp__claude_ai_Gmail, mcp__claude_ai_Google_Calendar
@@ -443,6 +443,8 @@ function describir(herr, d) {
       ...(c.adjuntos.length ? [['Adjuntos', c.adjuntos.map(a => `${a.nombre} (${tamH(a.tam)})`).join('\n')]] : []),
     ], nota: CORREO_LISTO ? `Se enviará desde ${CORREO.usuario}.` : 'Ojo: el envío de correo no está configurado (CORREO_USUARIO / CORREO_CLAVE_APP en .env).' };
   }
+  if (herr === 'mcp__jarvis__foto_celular')
+    return { titulo: 'SACAR UNA FOTO CON EL CELULAR', lineas: [['Cámara', 'Frontal'], ['Se guarda en', 'Imágenes\\JARVIS-celular']], nota: '' };
   if (herr === 'Bash' || herr === 'PowerShell')
     return { titulo: 'EJECUTAR UN COMANDO', lineas: [['Comando', corto(d.command, 1500)]], nota: d.description || '' };
   if (herr === 'Write')
