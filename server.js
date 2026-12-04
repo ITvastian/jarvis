@@ -2,7 +2,7 @@
 // Escucha solo en tu computadora (127.0.0.1). La llave de ElevenLabs se lee de .env y nunca se envía al navegador.
 'use strict';
 // Versión de la parte de JARVIS que corre en tu PC (la página avisa si es más vieja de lo que necesita)
-const VERSION = 20261204.2;
+const VERSION = 20261204.3;
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -700,6 +700,49 @@ const servidor = http.createServer(async (req, res) => {
   } catch (e) {
     json(res, 500, { error: String(e && e.message || e) });
   }
+});
+
+// ---------- WebSocket del mouse: una conexión que queda abierta (mucho más rápida que un pedido por movimiento) ----------
+// Mismas reglas que /api/: solo localhost, desde esta página o la de GitHub con la llave, y con sesión si hay contraseña.
+const ORDEN_MOUSE = /^(m (0(\.\d{1,6})?|1(\.0{1,6})?) (0(\.\d{1,6})?|1(\.0{1,6})?)|c|r|d|u|s -?\d{1,4})$/;
+function wsEnviar(sock, texto) {
+  const b = Buffer.from(String(texto).slice(0, 120), 'utf8');
+  try { sock.write(Buffer.concat([Buffer.from([0x81, b.length]), b])); } catch {}
+}
+servidor.on('upgrade', (req, sock) => {
+  sock.on('error', () => {});
+  try {
+    const url = new URL(req.url, 'http://localhost');
+    const origen = req.headers.origin || '';
+    const permitido = url.pathname === '/ws/mouse' && HOSTS.has(req.headers.host || '')
+      && (ORIGENES.has(origen) || (!!ORIGEN_PAGINA && origen === ORIGEN_PAGINA && tokenValido(url.searchParams.get('t'))))
+      && (!LOGIN_ACTIVO || sesionValida(url.searchParams.get('s')));
+    const clave = req.headers['sec-websocket-key'];
+    if (!permitido || !clave) { sock.end('HTTP/1.1 403 Forbidden\r\n\r\n'); return; }
+    const acepto = cripto.createHash('sha1').update(clave + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+    sock.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${acepto}\r\n\r\n`);
+    sock.setNoDelay(true);
+    let buf = Buffer.alloc(0);
+    sock.on('data', d => {
+      buf = Buffer.concat([buf, d]);
+      while (buf.length >= 2) {
+        const op = buf[0] & 15, enmascarado = buf[1] & 128;
+        let largo = buf[1] & 127, ini = 2;
+        if (largo === 126) { if (buf.length < 4) return; largo = buf.readUInt16BE(2); ini = 4; }
+        if (largo === 127 || !enmascarado || largo > 1024) { sock.destroy(); return; }
+        if (buf.length < ini + 4 + largo) return;
+        const mascara = buf.subarray(ini, ini + 4), datos = Buffer.from(buf.subarray(ini + 4, ini + 4 + largo));
+        for (let i = 0; i < largo; i++) datos[i] ^= mascara[i & 3];
+        buf = buf.subarray(ini + 4 + largo);
+        if (op === 8) { try { sock.end(Buffer.from([0x88, 0])); } catch {} return; }
+        if (op === 9 && largo < 126) { try { sock.write(Buffer.concat([Buffer.from([0x8A, largo]), datos])); } catch {} continue; }
+        if (op !== 1) continue;
+        const linea = datos.toString('utf8').trim();
+        if (!ORDEN_MOUSE.test(linea)) continue;
+        try { ordenMouse(linea); } catch (e) { wsEnviar(sock, 'error ' + e.message); }
+      }
+    });
+  } catch { try { sock.destroy(); } catch {} }
 });
 
 servidor.listen(PUERTO, '127.0.0.1', async () => {
