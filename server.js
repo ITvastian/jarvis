@@ -2,7 +2,7 @@
 // Escucha solo en tu computadora (127.0.0.1). La llave de ElevenLabs se lee de .env y nunca se envía al navegador.
 'use strict';
 // Versión de la parte de JARVIS que corre en tu PC (la página avisa si es más vieja de lo que necesita)
-const VERSION = 20261128.4;
+const VERSION = 20261204.1;
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -478,6 +478,39 @@ function esInterno(req) {
   return ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(ip) && !req.headers.origin && tokenValido(req.headers['x-interno']);
 }
 
+// ---------- Mouse de la PC (control con la mano desde el celular) ----------
+// Windows: un PowerShell que queda abierto y recibe órdenes por línea ("m x y" con x,y de 0 a 1, "c" clic,
+// "r" clic derecho, "d"/"u" apretar/soltar, "s n" rueda). Así cada movimiento tarda milisegundos.
+let mouseProc = null;
+const MOUSE_PS = `
+Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y);
+[DllImport("user32.dll")] public static extern void mouse_event(int f,int x,int y,int d,int e);
+[DllImport("user32.dll")] public static extern int GetSystemMetrics(int i);' -Name M -Namespace JarvisMouse
+$w=[JarvisMouse.M]::GetSystemMetrics(0); $h=[JarvisMouse.M]::GetSystemMetrics(1)
+while(($l=[Console]::In.ReadLine()) -ne $null){
+  $p=$l.Split(' ')
+  switch($p[0]){
+    'm' { [void][JarvisMouse.M]::SetCursorPos([int]([double]$p[1]*($w-1)),[int]([double]$p[2]*($h-1))) }
+    'c' { [JarvisMouse.M]::mouse_event(2,0,0,0,0); [JarvisMouse.M]::mouse_event(4,0,0,0,0) }
+    'r' { [JarvisMouse.M]::mouse_event(8,0,0,0,0); [JarvisMouse.M]::mouse_event(16,0,0,0,0) }
+    'd' { [JarvisMouse.M]::mouse_event(2,0,0,0,0) }
+    'u' { [JarvisMouse.M]::mouse_event(4,0,0,0,0) }
+    's' { [JarvisMouse.M]::mouse_event(2048,0,0,[int]$p[1],0) }
+  }
+}`;
+function ordenMouse(linea) {
+  if (process.platform !== 'win32') throw new Error('Controlar el mouse por ahora solo funciona en Windows.');
+  if (!mouseProc || mouseProc.exitCode !== null || mouseProc.killed) {
+    const cod = Buffer.from(MOUSE_PS, 'utf16le').toString('base64');
+    mouseProc = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', cod],
+      { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true });
+    mouseProc.on('error', () => { mouseProc = null; });
+    mouseProc.stdin.on('error', () => {});
+  }
+  mouseProc.stdin.write(linea + '\n');
+}
+process.on('exit', () => { try { mouseProc && mouseProc.kill(); } catch {} });
+
 const PUBLICO = path.join(__dirname, 'docs');
 const TIPOS = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png' };
 
@@ -577,6 +610,15 @@ const servidor = http.createServer(async (req, res) => {
         voz: { tipo: VOZ_TIPO, ok: VOZ_TIPO === 'navegador' || !!ELEVEN_KEY, vozId: VOZ, modelo: MODELO_VOZ, nombreNavegador: VOZ_NAV },
         herramientas: [...new Set([...HERRAMIENTAS, ...(ACCIONES ? [...CONFIRMAR, ...conectoresPermitidos()] : [])])], acciones: ACCIONES, confirmar: ACCIONES ? CONFIRMAR : [], correo: CORREO_LISTO ? CORREO.usuario : '', carpeta: CARPETA,
       });
+    }
+    if (req.method === 'POST' && url.pathname === '/api/mouse') {
+      const o = JSON.parse((await leerCuerpo(req, 2000)).toString('utf8') || '{}');
+      const n = v => Math.max(0, Math.min(1, Number(v) || 0)).toFixed(4);
+      const linea = o.a === 'mover' ? `m ${n(o.x)} ${n(o.y)}` : o.a === 'clic' ? 'c' : o.a === 'derecho' ? 'r'
+        : o.a === 'apretar' ? 'd' : o.a === 'soltar' ? 'u' : o.a === 'rueda' ? `s ${Math.max(-1200, Math.min(1200, Math.round(Number(o.n) || 0)))}` : '';
+      if (!linea) return json(res, 400, { error: 'Orden de mouse inválida.' });
+      try { ordenMouse(linea); } catch (e) { return json(res, 501, { error: e.message }); }
+      return json(res, 200, { ok: true });
     }
     if (req.method === 'GET' && url.pathname === '/api/sistema') {
       const d = discos();
