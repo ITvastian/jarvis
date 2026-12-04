@@ -2,7 +2,7 @@
 // Escucha solo en tu computadora (127.0.0.1). La llave de ElevenLabs se lee de .env y nunca se envía al navegador.
 'use strict';
 // Versión de la parte de JARVIS que corre en tu PC (la página avisa si es más vieja de lo que necesita)
-const VERSION = 20261204.1;
+const VERSION = 20261204.2;
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -487,16 +487,29 @@ Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern bool 
 [DllImport("user32.dll")] public static extern void mouse_event(int f,int x,int y,int d,int e);
 [DllImport("user32.dll")] public static extern int GetSystemMetrics(int i);' -Name M -Namespace JarvisMouse
 $w=[JarvisMouse.M]::GetSystemMetrics(0); $h=[JarvisMouse.M]::GetSystemMetrics(1)
-while(($l=[Console]::In.ReadLine()) -ne $null){
-  $p=$l.Split(' ')
-  switch($p[0]){
-    'm' { [void][JarvisMouse.M]::SetCursorPos([int]([double]$p[1]*($w-1)),[int]([double]$p[2]*($h-1))) }
-    'c' { [JarvisMouse.M]::mouse_event(2,0,0,0,0); [JarvisMouse.M]::mouse_event(4,0,0,0,0) }
-    'r' { [JarvisMouse.M]::mouse_event(8,0,0,0,0); [JarvisMouse.M]::mouse_event(16,0,0,0,0) }
-    'd' { [JarvisMouse.M]::mouse_event(2,0,0,0,0) }
-    'u' { [JarvisMouse.M]::mouse_event(4,0,0,0,0) }
-    's' { [JarvisMouse.M]::mouse_event(2048,0,0,[int]$p[1],0) }
+# Lee las órdenes sin bloquearse y, mientras tanto, desliza el puntero hacia el último destino (~60 veces por segundo)
+$r=New-Object System.IO.StreamReader([Console]::OpenStandardInput()); $t=$r.ReadLineAsync()
+$cx=$null; $cy=$null; $tx=$null; $ty=$null
+function Ir { if($tx -ne $null){ $script:cx=$tx; $script:cy=$ty; [void][JarvisMouse.M]::SetCursorPos([int]$tx,[int]$ty) } }
+while($true){
+  while($t.IsCompleted){
+    $l=$t.Result; if($l -eq $null){ exit }
+    $p=$l.Split(' ')
+    switch($p[0]){
+      'm' { $tx=[double]$p[1]*($w-1); $ty=[double]$p[2]*($h-1); if($cx -eq $null){ $cx=$tx; $cy=$ty } }
+      'c' { Ir; [JarvisMouse.M]::mouse_event(2,0,0,0,0); [JarvisMouse.M]::mouse_event(4,0,0,0,0) }
+      'r' { Ir; [JarvisMouse.M]::mouse_event(8,0,0,0,0); [JarvisMouse.M]::mouse_event(16,0,0,0,0) }
+      'd' { Ir; [JarvisMouse.M]::mouse_event(2,0,0,0,0) }
+      'u' { Ir; [JarvisMouse.M]::mouse_event(4,0,0,0,0) }
+      's' { [JarvisMouse.M]::mouse_event(2048,0,0,[int]$p[1],0) }
+    }
+    $t=$r.ReadLineAsync()
   }
+  if($tx -ne $null){
+    $dx=$tx-$cx; $dy=$ty-$cy
+    if([Math]::Abs($dx) -gt 0.5 -or [Math]::Abs($dy) -gt 0.5){ $cx+=$dx*0.45; $cy+=$dy*0.45; [void][JarvisMouse.M]::SetCursorPos([int]$cx,[int]$cy) }
+  }
+  Start-Sleep -Milliseconds 8
 }`;
 function ordenMouse(linea) {
   if (process.platform !== 'win32') throw new Error('Controlar el mouse por ahora solo funciona en Windows.');

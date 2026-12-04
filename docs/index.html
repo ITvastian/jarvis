@@ -1270,7 +1270,7 @@ function cicloCamara(){
   const v = $('#camVideo'), c = $('#camLienzo');
   if (v.readyState >= 2 && v.currentTime !== cam.t){
     cam.t = v.currentTime;
-    const r = cam.det.detectForVideo(v, performance.now());
+    const r = cam.det.detectForVideo(v, performance.now()); cam.cuadros = (cam.cuadros || 0) + 1;
     if (c.width !== v.videoWidth){ c.width = v.videoWidth; c.height = v.videoHeight; }
     const g = c.getContext('2d'); g.clearRect(0, 0, c.width, c.height);
     const manos = (r.landmarks || []).map((p, i) => {
@@ -1336,7 +1336,7 @@ function procesarGesto(manos){
 // ---------- Modo mouse: la mano maneja el mouse de la PC ----------
 // La mano abierta mueve el puntero (sigue el nudillo del índice, que no se corre al pellizcar).
 // Pellizco corto (pulgar con índice) = clic; pellizco sostenido = arrastrar hasta soltar. Puño 1 s = salir.
-const raton = { on:false, x:.5, y:.5, enviando:false, ultimo:0, pellizco:false, desde:0, arrastrando:false, punoDesde:0 };
+const raton = { on:false, x:.5, y:.5, ex:-1, ey:-1, envios:0, enviando:false, ultimo:0, pellizco:false, desde:0, arrastrando:false, punoDesde:0 };
 function enviarMouse(o){
   return fetch(BASE + '/api/mouse', { method:'POST', headers:cab({'Content-Type':'application/json'}), body: JSON.stringify(o) })
     .then(async r => { if (!r.ok){ let d = {}; try{ d = await r.json(); }catch{} throw new Error(d.error || ('Error ' + r.status)); } })
@@ -1366,8 +1366,9 @@ function procesarMouse(p, m){
   // Se usa la parte central de la imagen, así no hace falta llevar la mano hasta el borde.
   const zona = (v, a, b) => Math.max(0, Math.min(1, (v - a) / (b - a)));
   const tx = zona(1 - p[5].x, .2, .8), ty = zona(p[5].y, .2, .7);
-  raton.x += (tx - raton.x) * .45; raton.y += (ty - raton.y) * .45;
-  if (!raton.enviando && ahora - raton.ultimo > 30){
+  raton.x += (tx - raton.x) * .7; raton.y += (ty - raton.y) * .7;   // poco suavizado: el resto lo hace la PC
+  if (!raton.enviando && ahora - raton.ultimo > 12 && (Math.abs(raton.x - raton.ex) > .001 || Math.abs(raton.y - raton.ey) > .001)){
+    raton.ex = raton.x; raton.ey = raton.y; raton.envios++;
     raton.enviando = true; raton.ultimo = ahora;
     enviarMouse({ a:'mover', x: raton.x, y: raton.y }).finally(() => { raton.enviando = false; });
   }
@@ -1376,7 +1377,7 @@ function procesarMouse(p, m){
   else if (raton.pellizco && junta > .45){
     raton.pellizco = false;
     if (raton.arrastrando){ raton.arrastrando = false; enviarMouse({ a:'soltar' }); camInfo('Soltado'); }
-    else { enviarMouse({ a:'clic' }); camInfo('✓ Clic'); try{ navigator.vibrate && navigator.vibrate(30); }catch{} }
+    else { enviarMouse({ a:'clic' }); camInfo('✓ Clic'); cam.cartelHasta = ahora + 800; try{ navigator.vibrate && navigator.vibrate(30); }catch{} }
   }
   if (raton.pellizco && !raton.arrastrando && ahora - raton.desde > 450){
     raton.arrastrando = true; enviarMouse({ a:'apretar' }); camInfo('Arrastrando…');
@@ -1384,11 +1385,16 @@ function procesarMouse(p, m){
   marcarGesto(raton.pellizco ? 'clic' : 'mover');
 }
 $('#bMouse').addEventListener('click', () => modoMouse(!raton.on));
+// Cada segundo, en modo mouse: cuántos cuadros analiza el celular y cuántos movimientos manda a la PC
+setInterval(() => {
+  const fps = cam.cuadros || 0, env = raton.envios; cam.cuadros = 0; raton.envios = 0;
+  if (cam.on && raton.on && performance.now() > (cam.cartelHasta || 0)) camInfo(`Mouse · ${fps} fps · ${env} env/s`);
+}, 1000);
 async function prenderCamara(){
   cam.on = true; document.body.classList.add('camara'); camInfo('Cargando…');
   try{
     const [stream] = await Promise.all([
-      navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false }),
+      navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 480 }, height: { ideal: 360 } }, audio: false }),
       cargarDetector()]);
     if (!cam.on){ stream.getTracks().forEach(t => t.stop()); return; }
     cam.stream = stream; const v = $('#camVideo'); v.srcObject = stream; await v.play();
