@@ -286,8 +286,13 @@
   .m-head span{font-size:13px;color:#9fe8c8}
   .m-btn{width:44px;height:44px;border-radius:50%;border:1px solid rgba(25,181,255,.35);background:rgba(25,181,255,.08);display:flex;align-items:center;justify-content:center;cursor:pointer;-webkit-tap-highlight-color:transparent;padding:0}
   .m-btn svg{width:20px;height:20px;fill:none;stroke:#7fe3ff;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-  #bCam{margin-left:auto} body.camara #bCam{border-color:#7fe3ff;background:rgba(25,181,255,.22)} body.camara #bCam svg{stroke:#fff}
-  #bAchicar{display:none;margin-left:auto;border-radius:12px}
+  .m-acciones{margin-left:auto;display:flex;gap:8px}
+  body.camara #bCam{border-color:#7fe3ff;background:rgba(25,181,255,.22)} body.camara #bCam svg{stroke:#fff}
+  #bAchicar{display:none;border-radius:12px}
+  #bMouse{display:none} body.camara #bMouse{display:flex}
+  body.mouse #bMouse{border-color:#ffb547;background:rgba(255,181,71,.22)} body.mouse #bMouse svg{stroke:#fff}
+  .g-mouse,body.mouse .g-normal{display:none} body.mouse .g-mouse{display:flex}
+  body.mouse .cam-gestos span.on{border-color:#ffb547;background:rgba(255,181,71,.3)}
   /* círculo */
   body.movil .reactor-wrap{flex:0 0 auto;height:min(230px,30dvh)}
   body.movil .reactor{width:100%;height:100%}
@@ -327,7 +332,8 @@
   /* cámara agrandada */
   body.cam-grande .camara-caja{position:fixed;inset:0;z-index:12;border:none;border-radius:0}
   body.cam-grande .m-head{position:fixed;top:0;left:0;right:0;z-index:13;padding:14px 18px 26px;border:none;background:linear-gradient(#020a16 55%,rgba(2,10,22,0))}
-  body.cam-grande #bCam,body.cam-grande #bCamGrande,body.cam-grande .cam-info{display:none}
+  body.cam-grande #bCam,body.cam-grande #bCamGrande{display:none}
+  body.cam-grande .cam-info{top:84px}
   body.cam-grande #bAchicar{display:flex}
   body.cam-grande .m-ultima{position:fixed;left:0;right:0;bottom:calc(58px + env(safe-area-inset-bottom));z-index:13;max-height:40dvh;border:none;border-radius:0;text-align:center;align-items:center;padding:40px 20px 6px;background:linear-gradient(rgba(2,10,22,0),rgba(2,10,22,.92) 45%)}
   body.cam-grande .m-ultima button{display:none}
@@ -388,8 +394,11 @@
     <div class="m-head">
       <svg class="m-mini" width="44" height="44" viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="20" fill="none" stroke="#19b5ff" stroke-width="3" stroke-dasharray="10 4 3 4" opacity=".7"/><circle id="mArco" cx="22" cy="22" r="20" fill="none" stroke="#fff" stroke-width="3" stroke-dasharray="0 200" transform="rotate(-90 22 22)"/><circle cx="22" cy="22" r="11" fill="#7fe3ff" opacity=".9"/></svg>
       <div><h2>JARVIS</h2><span id="mEstado">En espera</span></div>
+      <div class="m-acciones">
+      <button class="m-btn" id="bMouse" aria-label="Modo mouse: controlar el mouse de la PC con la mano" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M5 3l14 8-6 1.5L10 19z"/></svg></button>
       <button class="m-btn" id="bCam" aria-label="Prender o apagar la cámara"><svg viewBox="0 0 24 24"><path d="M3 8h4l2-3h6l2 3h4v11H3z"/><circle cx="12" cy="13" r="4"/></svg></button>
       <button class="m-btn" id="bAchicar" aria-label="Achicar la cámara"><svg viewBox="0 0 24 24"><path d="M4 14h6v6M20 10h-6V4M14 10l7-7M10 14l-7 7"/></svg></button>
+      </div>
     </div>
     <div class="reactor-wrap">
       <div class="titulo glow" id="titulo">J.A.R.V.I.S.</div>
@@ -454,7 +463,8 @@
       <div class="cam-sobre">
         <div class="cam-info" id="camInfo">Cámara</div>
         <button class="m-btn" id="bCamGrande" aria-label="Agrandar la cámara"><svg viewBox="0 0 24 24"><path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/></svg></button>
-        <div class="cam-gestos"><span data-g="hablar">OK · hablar</span><span data-g="silencio">Puño · silencio</span><span data-g="nuevo">Mano · nueva</span></div>
+        <div class="cam-gestos g-normal"><span data-g="hablar">OK · hablar</span><span data-g="silencio">Puño · silencio</span><span data-g="nuevo">Mano · nueva</span></div>
+        <div class="cam-gestos g-mouse"><span data-g="mover">Mano · mover</span><span data-g="clic">Pellizco · clic</span><span data-g="salir">Puño · salir</span></div>
       </div>
     </div>
     <div class="consola panel">
@@ -1276,14 +1286,15 @@ function cicloCamara(){
         g.beginPath(); g.arc(cx, cy, 16, 0, 7); g.strokeStyle = '#19b5ff'; g.lineWidth = 5; g.stroke(); }
       return { lado, ok, dedos: dedos.filter(Boolean).length, cuales: NOMBRES_DEDOS.filter((_, j) => dedos[j]) };
     });
+    cam.puntos = r.landmarks || [];
     manos.sort((a, b) => a.lado.localeCompare(b.lado));
-    procesarGesto(manos);
+    if (raton.on) procesarMouse(cam.puntos[0], manos.find(m => true)); else procesarGesto(manos);
     const clave = JSON.stringify(manos);
     if (clave !== cam.clave){ cam.clave = clave; cam.desde = performance.now(); }
     else if (performance.now() - cam.desde > ESTABLE_MS && clave !== cam.estable && performance.now() > (cam.cartelHasta || 0)){
       cam.estable = clave;
       const total = manos.reduce((n, m) => n + m.dedos, 0);
-      camInfo(manos.length ? 'Cámara' : 'Mostrá la mano');
+      camInfo(!manos.length ? 'Mostrá la mano' : raton.on ? 'Modo mouse' : 'Cámara');
       document.dispatchEvent(new CustomEvent('jarvis-dedos', { detail: { total, manos } }));
     }
   }
@@ -1322,6 +1333,57 @@ function procesarGesto(manos){
     elegido.hacer();
   }
 }
+// ---------- Modo mouse: la mano maneja el mouse de la PC ----------
+// La mano abierta mueve el puntero (sigue el nudillo del índice, que no se corre al pellizcar).
+// Pellizco corto (pulgar con índice) = clic; pellizco sostenido = arrastrar hasta soltar. Puño 1 s = salir.
+const raton = { on:false, x:.5, y:.5, enviando:false, ultimo:0, pellizco:false, desde:0, arrastrando:false, punoDesde:0 };
+function enviarMouse(o){
+  return fetch(BASE + '/api/mouse', { method:'POST', headers:cab({'Content-Type':'application/json'}), body: JSON.stringify(o) })
+    .then(async r => { if (!r.ok){ let d = {}; try{ d = await r.json(); }catch{} throw new Error(d.error || ('Error ' + r.status)); } })
+    .catch(e => { if (raton.on){ aviso('Mouse: ' + e.message); modoMouse(false); } });
+}
+function modoMouse(si){
+  if (!si && raton.arrastrando){ enviarMouse({ a:'soltar' }); }
+  Object.assign(raton, { on: si, pellizco:false, arrastrando:false, punoDesde:0 });
+  document.body.classList.toggle('mouse', si); $('#bMouse').setAttribute('aria-pressed', String(si));
+  gesto.actual = null; arcoGesto(0); marcarGesto(null);
+  camInfo(si ? 'Modo mouse' : 'Cámara');
+}
+function procesarMouse(p, m){
+  const ahora = performance.now();
+  if (!p){ marcarGesto(null); return; }
+  const d = (a, b) => Math.hypot(p[a].x - p[b].x, p[a].y - p[b].y);
+  const palma = d(0, 9) || .1, junta = d(4, 8) / palma;
+  // Puño sostenido: salir del modo mouse
+  if (m && m.dedos === 0){   // puño: ni el medio, ni el anular, ni el meñique estirados
+    if (!raton.punoDesde) raton.punoDesde = ahora;
+    arcoGesto((ahora - raton.punoDesde) / SOSTENER_MS); marcarGesto('salir');
+    if (ahora - raton.punoDesde > SOSTENER_MS){ try{ navigator.vibrate && navigator.vibrate(60); }catch{} modoMouse(false); }
+    return;
+  }
+  raton.punoDesde = 0; arcoGesto(0);
+  // Posición: la imagen de la cámara frontal llega sin espejar, por eso x se invierte.
+  // Se usa la parte central de la imagen, así no hace falta llevar la mano hasta el borde.
+  const zona = (v, a, b) => Math.max(0, Math.min(1, (v - a) / (b - a)));
+  const tx = zona(1 - p[5].x, .2, .8), ty = zona(p[5].y, .2, .7);
+  raton.x += (tx - raton.x) * .45; raton.y += (ty - raton.y) * .45;
+  if (!raton.enviando && ahora - raton.ultimo > 30){
+    raton.enviando = true; raton.ultimo = ahora;
+    enviarMouse({ a:'mover', x: raton.x, y: raton.y }).finally(() => { raton.enviando = false; });
+  }
+  // Pellizco con histéresis para que no rebote
+  if (!raton.pellizco && junta < .3){ raton.pellizco = true; raton.desde = ahora; }
+  else if (raton.pellizco && junta > .45){
+    raton.pellizco = false;
+    if (raton.arrastrando){ raton.arrastrando = false; enviarMouse({ a:'soltar' }); camInfo('Soltado'); }
+    else { enviarMouse({ a:'clic' }); camInfo('✓ Clic'); try{ navigator.vibrate && navigator.vibrate(30); }catch{} }
+  }
+  if (raton.pellizco && !raton.arrastrando && ahora - raton.desde > 450){
+    raton.arrastrando = true; enviarMouse({ a:'apretar' }); camInfo('Arrastrando…');
+  }
+  marcarGesto(raton.pellizco ? 'clic' : 'mover');
+}
+$('#bMouse').addEventListener('click', () => modoMouse(!raton.on));
 async function prenderCamara(){
   cam.on = true; document.body.classList.add('camara'); camInfo('Cargando…');
   try{
@@ -1337,6 +1399,7 @@ async function prenderCamara(){
   }
 }
 function apagarCamara(){
+  if (raton.on) modoMouse(false);
   cam.on = false; cancelAnimationFrame(cam.raf); document.body.classList.remove('camara', 'cam-grande'); gesto.actual = null; arcoGesto(0); marcarGesto(null);
   if (cam.stream){ cam.stream.getTracks().forEach(t => t.stop()); cam.stream = null; }
   $('#camVideo').srcObject = null;
