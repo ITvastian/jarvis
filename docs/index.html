@@ -301,7 +301,8 @@
   body.movil #bCam svg{width:22px;height:22px;fill:none;stroke:var(--c2);stroke-width:1.8}
   body.movil.camara #bCam{border-color:var(--c);box-shadow:0 0 14px var(--c)} body.movil.camara #bCam svg{stroke:#fff}
   body.movil.camara .camara-caja{display:block;position:relative;flex:1;min-height:0;border:1px solid var(--cd);overflow:hidden;background:#000}
-  body.movil.camara .consola{display:none}
+  body.movil.camara .consola{flex:0 0 26%}
+  body.movil.camara .camara-caja{flex:1 1 auto}
   .camara-caja video,.camara-caja canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
   .cam-info{position:absolute;left:0;right:0;bottom:0;padding:8px 10px;text-align:center;background:linear-gradient(transparent,rgba(1,8,20,.9));
     font-family:var(--disp);letter-spacing:.15em;font-size:11px;color:var(--c2)}
@@ -377,6 +378,7 @@
         <g class="gira" style="--t:28s"><circle cx="300" cy="300" r="222" fill="none" stroke="var(--c)" stroke-width="16" stroke-dasharray="140 40 30 40 220 60" opacity=".55"/></g>
         <circle cx="300" cy="300" r="196" fill="none" stroke="var(--c2)" stroke-width="1.5" opacity=".7"/>
         <circle id="arcoNivel" cx="300" cy="300" r="178" fill="none" stroke="var(--c2)" stroke-width="8" stroke-dasharray="0 1200" transform="rotate(-90 300 300)" style="filter:drop-shadow(0 0 6px var(--c2))"/>
+        <circle id="arcoGesto" cx="300" cy="300" r="205" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" stroke-dasharray="0 1300" transform="rotate(-90 300 300)" style="filter:drop-shadow(0 0 8px var(--c))"/>
         <g class="gira inv" style="--t:14s"><circle cx="300" cy="300" r="156" fill="none" stroke="var(--c)" stroke-width="3" stroke-dasharray="3 9"/></g>
         <g class="gira" style="--t:40s"><circle cx="300" cy="300" r="136" fill="none" stroke="var(--c)" stroke-width="1" stroke-dasharray="80 20"/></g>
         <g id="barrasEq"></g>
@@ -1223,9 +1225,10 @@ function cicloCamara(){
       return { lado, dedos: dedos.filter(Boolean).length, cuales: NOMBRES_DEDOS.filter((_, j) => dedos[j]) };
     });
     manos.sort((a, b) => a.lado.localeCompare(b.lado));
+    procesarGesto(manos);
     const clave = JSON.stringify(manos);
     if (clave !== cam.clave){ cam.clave = clave; cam.desde = performance.now(); }
-    else if (performance.now() - cam.desde > ESTABLE_MS && clave !== cam.estable){
+    else if (performance.now() - cam.desde > ESTABLE_MS && clave !== cam.estable && performance.now() > (cam.cartelHasta || 0)){
       cam.estable = clave;
       const total = manos.reduce((n, m) => n + m.dedos, 0);
       if (!manos.length) camInfo('—', 'MOSTRÁ LA MANO A LA CÁMARA');
@@ -1234,6 +1237,36 @@ function cicloCamara(){
     }
   }
   cam.raf = requestAnimationFrame(cicloCamara);
+}
+// ---------- Gestos → acciones ----------
+// Se sostiene el gesto 1 s (el aro blanco del círculo se va llenando) y se ejecuta.
+// Después hay 3 s de pausa. Mientras JARVIS procesa, solo el puño (silencio) funciona.
+const GESTOS = {
+  hablar:   { nombre: 'HABLAR',  es: m => m.dedos === 1 && m.cuales[0] === 'índice', hacer: () => { if (!rec && !grabador) escucharUnaVez(); } },
+  silencio: { nombre: 'SILENCIO', es: m => m.dedos === 0, hacer: () => { callar(); if (rec){ pararReconocimiento(); volverAEsperar(); } } },
+  agenda:   { nombre: 'AGENDA',  es: m => m.dedos === 2 && m.cuales.includes('índice') && m.cuales.includes('medio'), hacer: () => $('#bAgenda').click() },
+  correo:   { nombre: 'CORREO',  es: m => m.dedos === 3, hacer: () => $('#bCorreo').click() },
+  nuevo:    { nombre: 'NUEVA CONVERSACIÓN', es: m => m.dedos === 5, hacer: () => $('#bNuevo').click() },
+};
+const SOSTENER_MS = 1000, PAUSA_MS = 3000, ARCO = 2 * Math.PI * 205;
+const gesto = { actual: null, desde: 0, pausaHasta: 0 };
+function arcoGesto(f){ $('#arcoGesto').setAttribute('stroke-dasharray', `${Math.max(0, Math.min(1, f)) * ARCO} 1300`); }
+function procesarGesto(manos){
+  const ahora = performance.now();
+  // Gesto reconocido: el de la mano que muestra uno (si las dos muestran gestos distintos, no cuenta)
+  const vistos = [...new Set(manos.map(m => Object.keys(GESTOS).find(k => GESTOS[k].es(m))).filter(Boolean))];
+  let g = vistos.length === 1 ? vistos[0] : null;
+  if (ahora < gesto.pausaHasta) g = null;
+  if (g && (S.ocupado || S.estado === 'pensando') && g !== 'silencio') g = null;
+  if (g !== gesto.actual){ gesto.actual = g; gesto.desde = ahora; }
+  if (!g){ arcoGesto(0); return; }
+  const f = (ahora - gesto.desde) / SOSTENER_MS; arcoGesto(f);
+  if (f >= 1){
+    const elegido = GESTOS[g]; gesto.actual = null; gesto.pausaHasta = ahora + PAUSA_MS; arcoGesto(0);
+    try{ navigator.vibrate && navigator.vibrate(60); }catch{}
+    camInfo('✓', elegido.nombre); cam.estable = 'accion'; cam.cartelHasta = ahora + 1500;
+    elegido.hacer();
+  }
 }
 async function prenderCamara(){
   cam.on = true; document.body.classList.add('camara'); camInfo('…', 'CARGANDO DETECTOR DE MANOS');
@@ -1250,7 +1283,7 @@ async function prenderCamara(){
   }
 }
 function apagarCamara(){
-  cam.on = false; cancelAnimationFrame(cam.raf); document.body.classList.remove('camara');
+  cam.on = false; cancelAnimationFrame(cam.raf); document.body.classList.remove('camara'); gesto.actual = null; arcoGesto(0);
   if (cam.stream){ cam.stream.getTracks().forEach(t => t.stop()); cam.stream = null; }
   $('#camVideo').srcObject = null;
 }
