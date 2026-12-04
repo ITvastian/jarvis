@@ -963,6 +963,9 @@ async function preguntar(texto){
 
 // ---------- escuchar ----------
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+// En Android el micrófono no se puede compartir: si la animación lo toma (getUserMedia),
+// el reconocimiento de voz de Chrome queda sordo. Ahí se escucha sin animación del micrófono.
+const ES_ANDROID = /Android/i.test(navigator.userAgent);
 let rec = null, grabador = null, trozos = [];
 
 function escucharUnaVez(){
@@ -971,7 +974,7 @@ function escucharUnaVez(){
   if (S.escucha === 'elevenlabs') return grabarInicio();
   if (!SR) return aviso('Este navegador no reconoce voz. Usa Chrome o Edge, o pon JARVIS_ESCUCHA=elevenlabs en .env.');
   pararReconocimiento();
-  asegurarMic().catch(()=>{});
+  if (!ES_ANDROID) asegurarMic().catch(()=>{});
   rec = new SR(); rec.lang = S.idioma; rec.interimResults = true; rec.continuous = false;
   let final = '';
   rec.onresult = e => { let t=''; for (const r of e.results){ t += r[0].transcript; if (r.isFinal) final = t; } $('#txt').value = t; };
@@ -1035,7 +1038,7 @@ function despertar(resto){
 function iniciarAtento(){
   if (!S.atento || S.ocupado || S.estado==='hablando' || !SR) return;
   pararReconocimiento();
-  asegurarMic().catch(()=>{});
+  if (!ES_ANDROID) asegurarMic().catch(()=>{});
   const reNombre = patronNombre();
   rec = new SR(); rec.lang = S.idioma; rec.continuous = true; rec.interimResults = true; rec.maxAlternatives = 3;
   rec.onresult = e => {
