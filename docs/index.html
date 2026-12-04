@@ -294,6 +294,18 @@
   body.movil .consola .log,body.movil .consola.plegada .log{flex:1;height:auto;opacity:1;padding:4px 6px;font-size:15px;line-height:1.5;text-align:center}
   body.movil .log .sis{display:none}
   body.movil .log .yo{font-size:13px;opacity:.7}
+  /* ---- CÁMARA: reconocimiento de dedos (solo vista celular) ---- */
+  #bCam,.camara-caja{display:none}
+  body.movil #bCam{display:flex;position:absolute;top:0;right:0;width:44px;height:44px;border-radius:50%;align-items:center;justify-content:center;
+    border:1px solid var(--cd);background:rgba(0,20,40,.6);cursor:pointer;-webkit-tap-highlight-color:transparent}
+  body.movil #bCam svg{width:22px;height:22px;fill:none;stroke:var(--c2);stroke-width:1.8}
+  body.movil.camara #bCam{border-color:var(--c);box-shadow:0 0 14px var(--c)} body.movil.camara #bCam svg{stroke:#fff}
+  body.movil.camara .camara-caja{display:block;position:relative;flex:1;min-height:0;border:1px solid var(--cd);overflow:hidden;background:#000}
+  body.movil.camara .consola{display:none}
+  .camara-caja video,.camara-caja canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
+  .cam-info{position:absolute;left:0;right:0;bottom:0;padding:8px 10px;text-align:center;background:linear-gradient(transparent,rgba(1,8,20,.9));
+    font-family:var(--disp);letter-spacing:.15em;font-size:11px;color:var(--c2)}
+  .cam-info b{display:block;font-size:34px;color:#fff;letter-spacing:.05em;text-shadow:0 0 14px var(--c)}
   @media (max-width:1100px){.app{grid-template-columns:1fr;grid-template-rows:38px auto 1fr auto 104px;overflow:auto}.col.izq,.col.der{display:none}}
 </style>
 </head>
@@ -348,6 +360,7 @@
   <div class="centro">
     <div class="reactor-wrap">
       <div class="titulo glow" id="titulo">J.A.R.V.I.S.</div>
+      <button id="bCam" aria-label="Cámara: reconocer dedos" title="Cámara: reconocer dedos"><svg viewBox="0 0 24 24"><path d="M3 8h4l2-3h6l2 3h4v11H3z"/><circle cx="12" cy="13" r="4"/></svg></button>
       <div class="ala izq" id="alaIzq">
         <div>MODO <b id="modoTxt">EN ESPERA</b></div>
         <div>CHAT <b id="chatTxt">NUEVO</b></div>
@@ -395,6 +408,11 @@
       </div>
     </div>
 
+    <div class="camara-caja" id="camCaja">
+      <video id="camVideo" playsinline muted></video>
+      <canvas id="camLienzo"></canvas>
+      <div class="cam-info" id="camInfo"><b>—</b>INICIANDO CÁMARA…</div>
+    </div>
     <div class="consola panel">
       <h3 id="plegarLog" title="Mostrar u ocultar el chat"><span>REGISTRO</span><em class="nuevos" id="nuevos"></em><small id="sesTxt">nueva conversación</small><button class="plegar" id="plegarBtn" aria-expanded="true" aria-label="Plegar chat"><svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button></h3>
       <div class="log" id="log"></div>
@@ -1156,6 +1174,88 @@ function grabarFin(){ if (grabador && grabador.state==='recording') grabador.sto
 
 // ---------- controles ----------
 $('#bCallar').onclick = callar;
+// ---------- Cámara: reconoce tu mano y cuenta los dedos ----------
+// El detector (MediaPipe Hand Landmarker, de Google) corre dentro de esta página, cuadro por cuadro:
+// el video no sale del celular. Cuando la cuenta se mantiene estable se emite el evento "jarvis-dedos",
+// para conectar acciones más adelante:  document.addEventListener('jarvis-dedos', e => console.log(e.detail))
+const MP_VER = '0.10.14';
+const MP_URL = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VER}`;
+const MODELO_MANO = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+const NOMBRES_DEDOS = ['pulgar', 'índice', 'medio', 'anular', 'meñique'];
+const UNIONES = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+const ESTABLE_MS = 350;   // la cuenta tiene que mantenerse este tiempo para tomarse como gesto
+const cam = { on:false, stream:null, det:null, raf:0, t:-1, clave:'', desde:0, estable:null };
+
+async function cargarDetector(){
+  if (cam.det) return cam.det;
+  const { HandLandmarker, FilesetResolver } = await import(`${MP_URL}/vision_bundle.mjs`);
+  const vision = await FilesetResolver.forVisionTasks(`${MP_URL}/wasm`);
+  const opciones = d => ({ baseOptions:{ modelAssetPath: MODELO_MANO, delegate: d }, runningMode:'VIDEO', numHands: 2 });
+  try{ cam.det = await HandLandmarker.createFromOptions(vision, opciones('GPU')); }
+  catch{ cam.det = await HandLandmarker.createFromOptions(vision, opciones('CPU')); }
+  return cam.det;
+}
+// Qué dedos están estirados: [pulgar, índice, medio, anular, meñique]. No depende de cómo gires la mano.
+function dedosEstirados(p){
+  const d = (a, b) => Math.hypot(p[a].x - p[b].x, p[a].y - p[b].y);
+  const res = [d(4, 17) > d(2, 17) * 1.15];                       // pulgar: la punta se aleja del lado del meñique
+  for (const [punta, medio] of [[8,6],[12,10],[16,14],[20,18]]) res.push(d(punta, 0) > d(medio, 0) * 1.05);   // la punta más lejos de la muñeca que el nudillo
+  return res;
+}
+function camInfo(grande, chico){ $('#camInfo').innerHTML = `<b>${grande}</b>${chico}`; }
+
+function cicloCamara(){
+  if (!cam.on) return;
+  const v = $('#camVideo'), c = $('#camLienzo');
+  if (v.readyState >= 2 && v.currentTime !== cam.t){
+    cam.t = v.currentTime;
+    const r = cam.det.detectForVideo(v, performance.now());
+    if (c.width !== v.videoWidth){ c.width = v.videoWidth; c.height = v.videoHeight; }
+    const g = c.getContext('2d'); g.clearRect(0, 0, c.width, c.height);
+    const manos = (r.landmarks || []).map((p, i) => {
+      // El detector supone imagen de espejo; la cámara frontal llega sin espejar, así que se invierte el lado
+      const lado = ((r.handednesses || r.handedness || [])[i] || [{}])[0].categoryName === 'Left' ? 'derecha' : 'izquierda';
+      const dedos = dedosEstirados(p);
+      g.strokeStyle = 'rgba(127,227,255,.85)'; g.lineWidth = 3;
+      for (const [a, b] of UNIONES){ g.beginPath(); g.moveTo(p[a].x * c.width, p[a].y * c.height); g.lineTo(p[b].x * c.width, p[b].y * c.height); g.stroke(); }
+      [4, 8, 12, 16, 20].forEach((k, j) => { g.beginPath(); g.arc(p[k].x * c.width, p[k].y * c.height, dedos[j] ? 11 : 5, 0, 7);
+        g.fillStyle = dedos[j] ? '#19b5ff' : 'rgba(255,255,255,.5)'; g.fill(); });
+      return { lado, dedos: dedos.filter(Boolean).length, cuales: NOMBRES_DEDOS.filter((_, j) => dedos[j]) };
+    });
+    manos.sort((a, b) => a.lado.localeCompare(b.lado));
+    const clave = JSON.stringify(manos);
+    if (clave !== cam.clave){ cam.clave = clave; cam.desde = performance.now(); }
+    else if (performance.now() - cam.desde > ESTABLE_MS && clave !== cam.estable){
+      cam.estable = clave;
+      const total = manos.reduce((n, m) => n + m.dedos, 0);
+      if (!manos.length) camInfo('—', 'MOSTRÁ LA MANO A LA CÁMARA');
+      else camInfo(total, manos.map(m => `${m.lado.toUpperCase()}: ${m.dedos ? m.cuales.join(', ') : 'puño'}`).join(' · '));
+      document.dispatchEvent(new CustomEvent('jarvis-dedos', { detail: { total, manos } }));
+    }
+  }
+  cam.raf = requestAnimationFrame(cicloCamara);
+}
+async function prenderCamara(){
+  cam.on = true; document.body.classList.add('camara'); camInfo('…', 'CARGANDO DETECTOR DE MANOS');
+  try{
+    const [stream] = await Promise.all([
+      navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false }),
+      cargarDetector()]);
+    if (!cam.on){ stream.getTracks().forEach(t => t.stop()); return; }
+    cam.stream = stream; const v = $('#camVideo'); v.srcObject = stream; await v.play();
+    cam.estable = null; cam.clave = ''; camInfo('—', 'MOSTRÁ LA MANO A LA CÁMARA');
+    cicloCamara();
+  }catch(e){
+    camInfo('✕', e && e.name === 'NotAllowedError' ? 'CÁMARA BLOQUEADA: DALE PERMISO EN CHROME' : 'NO PUDE INICIAR: ' + String(e && e.message || e).slice(0, 80));
+  }
+}
+function apagarCamara(){
+  cam.on = false; cancelAnimationFrame(cam.raf); document.body.classList.remove('camara');
+  if (cam.stream){ cam.stream.getTracks().forEach(t => t.stop()); cam.stream = null; }
+  $('#camVideo').srcObject = null;
+}
+$('#bCam').addEventListener('click', () => cam.on ? apagarCamara() : prenderCamara());
+document.addEventListener('visibilitychange', () => { if (document.hidden && cam.on) apagarCamara(); });
 $('#bMic').addEventListener('click', () => {
   if (S.ocupado) return;
   if (rec){ rec.stop(); return; }              // segundo toque: manda lo que ya dijiste
