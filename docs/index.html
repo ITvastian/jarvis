@@ -1244,8 +1244,6 @@ function cicloCamara(){
 const GESTOS = {
   hablar:   { nombre: 'HABLAR',  es: m => m.dedos === 1 && m.cuales[0] === 'índice', hacer: () => { if (!rec && !grabador) escucharUnaVez(); } },
   silencio: { nombre: 'SILENCIO', es: m => m.dedos === 0, hacer: () => { callar(); if (rec){ pararReconocimiento(); volverAEsperar(); } } },
-  agenda:   { nombre: 'AGENDA',  es: m => m.dedos === 2 && m.cuales.includes('índice') && m.cuales.includes('medio'), hacer: () => $('#bAgenda').click() },
-  correo:   { nombre: 'CORREO',  es: m => m.dedos === 3, hacer: () => $('#bCorreo').click() },
   nuevo:    { nombre: 'NUEVA CONVERSACIÓN', es: m => m.dedos === 5, hacer: () => $('#bNuevo').click() },
 };
 const SOSTENER_MS = 1000, PAUSA_MS = 3000, ARCO = 2 * Math.PI * 205;
