@@ -18,6 +18,10 @@ if exist .git (
 )
 if not exist .env copy .env.example .env >nul
 rem Celular por cable USB: tunel + abre JARVIS en Chrome (ventana minimizada)
-if exist "%~dp0..\..\..\JARVIS-celular.bat" start "JARVIS - Celular" /min cmd /c "%~dp0..\..\..\JARVIS-celular.bat"
+if exist "%~dp0..\..\..\JARVIS-celular.bat" (
+  start "JARVIS - Celular" /min cmd /c "%~dp0..\..\..\JARVIS-celular.bat"
+) else if exist "%~dp0celular.bat" (
+  start "JARVIS - Celular" cmd /c "%~dp0celular.bat"
+)
 node server.js
 pause
