@@ -1,5 +1,5 @@
 // JARVIS local — servidor sin dependencias (Node 18+)
-// Escucha solo en tu computadora (127.0.0.1). La llave de ElevenLabs se lee de .env y nunca se envía al navegador.
+// Escucha solo en tu computadora (127.0.0.1). Las llaves opcionales (p. ej. ElevenLabs) se leen de .env y nunca se envían al navegador.
 'use strict';
 // Versión de la parte de JARVIS que corre en tu PC (la página avisa si es más vieja de lo que necesita)
 const VERSION = 20261204.3;
@@ -600,7 +600,7 @@ const servidor = http.createServer(async (req, res) => {
         return json(res, 200, { sesion: firmarSesion(exp), expira: exp });
       }
       if (LOGIN_ACTIVO && !sesionValida(req.headers['x-jarvis-sesion']))
-        return json(res, 401, { error: 'sesion', detalle: 'Inicia sesión con tu cuenta de Google.' });
+        return json(res, 401, { error: 'sesion', detalle: 'Inicia sesión con tu contraseña de JARVIS.' });
     }
 
     if (req.method === 'GET' && url.pathname === '/api/pendientes')
@@ -706,7 +706,8 @@ const servidor = http.createServer(async (req, res) => {
 // Mismas reglas que /api/: solo localhost, desde esta página o la de GitHub con la llave, y con sesión si hay contraseña.
 const ORDEN_MOUSE = /^(m (0(\.\d{1,6})?|1(\.0{1,6})?) (0(\.\d{1,6})?|1(\.0{1,6})?)|c|r|d|u|s -?\d{1,4})$/;
 function wsEnviar(sock, texto) {
-  const b = Buffer.from(String(texto).slice(0, 120), 'utf8');
+  let b = Buffer.from(String(texto), 'utf8');
+  if (b.length > 125) b = Buffer.from(b.subarray(0, 125).toString('utf8').replace(/\uFFFD+$/, ''), 'utf8'); // el frame corto admite hasta 125 bytes
   try { sock.write(Buffer.concat([Buffer.from([0x81, b.length]), b])); } catch {}
 }
 servidor.on('upgrade', (req, sock) => {
