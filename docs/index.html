@@ -1375,7 +1375,7 @@ function enviarMouseFetch(o){
 }
 function modoMouse(si){
   if (!si && raton.arrastrando){ enviarMouse({ a:'soltar' }); }
-  Object.assign(raton, { on: si, pellizco:false, arrastrando:false, punoDesde:0 });
+  Object.assign(raton, { on: si, pellizco:false, arrastrando:false, punoDesde:0, fx:null, fy:null, tf:0 });
   if (si) abrirWsMouse(); else if (wsMouse){ const w = wsMouse; wsMouse = null; w.onclose = null; try{ w.close(); }catch{} }
   document.body.classList.toggle('mouse', si); $('#bMouse').setAttribute('aria-pressed', String(si));
   gesto.actual = null; arcoGesto(0); marcarGesto(null);
@@ -1397,8 +1397,17 @@ function procesarMouse(p, m){
   // Posición: la imagen de la cámara frontal llega sin espejar, por eso x se invierte.
   // Se usa la parte central de la imagen, así no hace falta llevar la mano hasta el borde.
   const zona = (v, a, b) => Math.max(0, Math.min(1, (v - a) / (b - a)));
-  const tx = zona(1 - p[5].x, .2, .8), ty = zona(p[5].y, .2, .7);
-  raton.x += (tx - raton.x) * .7; raton.y += (ty - raton.y) * .7;   // poco suavizado: el resto lo hace la PC
+  const tx = zona(1 - p[5].x, .3, .7), ty = zona(p[5].y, .25, .6);   // zona chica: poco movimiento de mano recorre toda la pantalla
+  // Filtro adaptativo (One Euro): quieto = sin temblor, rápido = casi sin retraso
+  const dt = Math.max(.001, (ahora - (raton.tf || ahora - 33)) / 1000); raton.tf = ahora;
+  const alfa = fc => { const r = 2 * Math.PI * fc * dt; return r / (r + 1); };
+  const filtrar = (k, v) => {
+    const f = raton[k] || (raton[k] = { x: v, dx: 0 });
+    f.dx += ((v - f.x) / dt - f.dx) * alfa(1);
+    f.x += (v - f.x) * alfa(1.5 + 4 * Math.abs(f.dx));
+    return f.x;
+  };
+  raton.x = filtrar('fx', tx); raton.y = filtrar('fy', ty);
   const porWs = wsMouse && wsMouse.readyState === 1;
   if ((porWs || !raton.enviando) && ahora - raton.ultimo > 12 && (Math.abs(raton.x - raton.ex) > .001 || Math.abs(raton.y - raton.ey) > .001)){
     raton.ex = raton.x; raton.ey = raton.y; raton.envios++;

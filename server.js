@@ -507,7 +507,7 @@ while($true){
   }
   if($tx -ne $null){
     $dx=$tx-$cx; $dy=$ty-$cy
-    if([Math]::Abs($dx) -gt 0.5 -or [Math]::Abs($dy) -gt 0.5){ $cx+=$dx*0.45; $cy+=$dy*0.45; [void][JarvisMouse.M]::SetCursorPos([int]$cx,[int]$cy) }
+    if([Math]::Abs($dx) -gt 0.5 -or [Math]::Abs($dy) -gt 0.5){ $cx+=$dx*0.65; $cy+=$dy*0.65; [void][JarvisMouse.M]::SetCursorPos([int]$cx,[int]$cy) }
   }
   Start-Sleep -Milliseconds 8
 }`;
